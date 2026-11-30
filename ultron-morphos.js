@@ -1,341 +1,152 @@
-/* ULTRON Morphos home scene: lightweight perspective particle anatomy. */
-(function () {
+/* ULTRON Morphos-inspired particle home scene */
+(() => {
   'use strict';
-  const appShell = document.querySelector('.app-shell');
-  const chatContainer = document.getElementById('chatContainer');
-  if (!appShell || !chatContainer || document.getElementById('ultronMorphosCanvas')) return;
+  const shell = document.querySelector('.app-shell');
+  const chat = document.getElementById('chatContainer');
+  if (!shell || !chat || document.getElementById('ultronMorphosCanvas')) return;
 
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canvas = document.createElement('canvas');
   canvas.id = 'ultronMorphosCanvas';
   canvas.className = 'ultron-morphos-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  appShell.insertBefore(canvas, appShell.firstChild);
+  shell.insertBefore(canvas, shell.firstChild);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
 
-  const ctx = canvas.getContext('2d', { alpha: true });
-  const posterUrl = 'https://scrollhaus.ai/thumbs/morphos.webp';
-  if (!ctx) {
-    canvas.style.backgroundImage = 'url("' + posterUrl + '")';
-    canvas.style.backgroundSize = 'cover';
-    canvas.style.backgroundPosition = 'center';
-    return;
-  }
-
-  const names = ['FACE MASK', 'NEURAL BRAIN', 'FEMUR', 'SKULL'];
   const colors = ['#39dce8', '#6e9dff', '#fe1b40', '#b86cff'];
+  const names = ['FACE MASK', 'NEURAL BRAIN', 'FEMUR', 'SKULL'];
   const tag = document.createElement('div');
   tag.className = 'ultron-scene-tag';
-  tag.setAttribute('aria-label', 'Morphos particle scene controls');
   const label = document.createElement('span');
   label.className = 'ultron-scene-label';
   const controls = document.createElement('span');
   controls.className = 'ultron-scene-controls';
-  const previous = document.createElement('button');
-  previous.type = 'button';
-  previous.setAttribute('aria-label', 'Previous anatomy');
-  previous.title = 'Previous anatomy';
-  previous.textContent = '‹';
+  const prev = document.createElement('button');
   const next = document.createElement('button');
-  next.type = 'button';
+  prev.type = next.type = 'button';
+  prev.setAttribute('aria-label', 'Previous anatomy');
   next.setAttribute('aria-label', 'Next anatomy');
-  next.title = 'Next anatomy';
-  next.textContent = '›';
-  controls.append(previous, next);
-  tag.append(label, controls);
-  appShell.appendChild(tag);
+  prev.textContent = '‹'; next.textContent = '›';
+  controls.append(prev, next); tag.append(label, controls); shell.append(tag);
 
-  let width = 1, height = 1, dpr = 1, active = false, cleared = false;
-  let raf = 0, lastFrame = 0, manualOffset = 0, chapterShown = -1;
-  let mouseX = -10000, mouseY = -10000, mouseActive = false;
-  const pointCount = window.innerWidth < 600 ? 1400 : 2200;
-  const cols = 50, rows = Math.ceil(pointCount / cols);
-  const pointsPerShape = cols * rows;
-  const shapes = [buildFace(), buildBrain(), buildBone(), buildSkull()];
-  const dustCount = window.innerWidth < 600 ? 4800 : 14000;
-  const dust = makeDust(dustCount);
-  const screenX = new Float32Array(pointsPerShape);
-  const screenY = new Float32Array(pointsPerShape);
-  const screenZ = new Float32Array(pointsPerShape);
+  let w = 1, h = 1, dpr = 1, active = false, phaseOffset = 0;
+  let mx = -9999, my = -9999, mouse = false, raf = 0, last = 0;
+  const mobile = innerWidth < 600;
+  const dustCount = mobile ? 4200 : 14000;
+  const count = mobile ? 1250 : 2100;
+  const dust = new Float32Array(dustCount * 4);
+  const points = Array.from({length:4}, () => new Float32Array(count * 3));
+  const sx = new Float32Array(count), sy = new Float32Array(count);
+  let seed = 20260419;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
-  function seededRandom(seed) {
-    let value = seed >>> 0;
-    return function () {
-      value = (value * 1664525 + 1013904223) >>> 0;
-      return value / 4294967296;
-    };
+  function fillShapes() {
+    for (let i=0;i<count;i++) {
+      const u = rand()*Math.PI*2, v = Math.acos(2*rand()-1);
+      const nx = Math.sin(v)*Math.cos(u), ny = Math.cos(v), nz = Math.sin(v)*Math.sin(u);
+      // Face mask
+      points[0][i*3] = nx*.64;
+      points[0][i*3+1] = ny*.82;
+      points[0][i*3+2] = nz*.43;
+      // Brain with soft folds
+      const fold = 1 + Math.sin(u*8+v*3)*.055;
+      points[1][i*3] = nx*.7*fold;
+      points[1][i*3+1] = ny*.61*fold + Math.sin(u*5)*.025;
+      points[1][i*3+2] = nz*.52*fold;
+      // Long femur with expanded ends
+      const t = ny;
+      const bulb = .075 + Math.pow(Math.abs(t),3)*.17 + Math.exp(-Math.pow((t+.72)/.2,2))*.1;
+      points[2][i*3] = .07*Math.sin(t*2.2) + nx*bulb;
+      points[2][i*3+1] = t*.82;
+      points[2][i*3+2] = nz*bulb;
+      // Skull
+      let skullX = nx*.65, skullY = ny*.8, skullZ = nz*.45;
+      if (ny < -.25) { skullX *= .82; skullZ *= .72; }
+      if (nz > .18 && Math.abs(nx) > .23 && Math.abs(nx) < .68 && ny > -.05 && ny < .38) skullZ *= .22;
+      points[3][i*3] = skullX;
+      points[3][i*3+1] = skullY;
+      points[3][i*3+2] = skullZ;
+    }
+    for(let i=0;i<dustCount;i++){
+      const z=rand()*2-1, a=rand()*Math.PI*2, r=Math.sqrt(1-z*z);
+      dust[i*4]=r*Math.cos(a); dust[i*4+1]=z; dust[i*4+2]=r*Math.sin(a); dust[i*4+3]=.35+rand()*.65;
+    }
   }
-  const random = seededRandom(20041130);
-  function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
-  function smooth(value) { value = clamp(value, 0, 1); return value * value * (3 - 2 * value); }
-  function lerp(a, b, t) { return a + (b - a) * t; }
-  function mod(value, n) { return ((value % n) + n) % n; }
-  function mixColor(a, b, t) {
-    const aa = parseInt(a.slice(1), 16), bb = parseInt(b.slice(1), 16);
-    const ar = (aa >> 16) & 255, ag = (aa >> 8) & 255, ab = aa & 255;
-    const br = (bb >> 16) & 255, bg = (bb >> 8) & 255, bc = bb & 255;
-    return 'rgb(' + Math.round(lerp(ar, br, t)) + ',' + Math.round(lerp(ag, bg, t)) + ',' + Math.round(lerp(ab, bc, t)) + ')';
+  function resize(){
+    w=Math.max(1,innerWidth); h=Math.max(1,innerHeight);
+    dpr=Math.min(devicePixelRatio||1,1.5);
+    canvas.width=Math.round(w*dpr); canvas.height=Math.round(h*dpr);
+    canvas.style.width=w+'px'; canvas.style.height=h+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
   }
-  function makeShape(generator) {
-    const data = new Float32Array(pointsPerShape * 3);
-    for (let row = 0; row < rows; row++) {
-      const v = row / (rows - 1);
-      for (let col = 0; col < cols; col++) {
-        const u = col / (cols - 1);
-        const index = (row * cols + col) * 3;
-        const p = generator(u, v, row, col);
-        data[index] = p[0];
-        data[index + 1] = p[1];
-        data[index + 2] = p[2];
+  function updateActive(){
+    active=!!chat.querySelector('.hero-empty');
+    shell.classList.toggle('ultron-scene-active',active);
+    tag.hidden=!active;
+    if(active && !label.textContent) label.textContent='MORPHOS / 01 FACE MASK';
+  }
+  function draw(time){
+    ctx.clearRect(0,0,w,h);
+    const phase=((time*.00006+phaseOffset)%4+4)%4;
+    const chapter=Math.floor(phase), local=phase-chapter;
+    const nextChapter=(chapter+1)%4;
+    const t=local<.24?local/.24:1;
+    const blend=t*t*(3-2*t);
+    const scale=local>.78? .7+((local-.78)/.22)*1.4 : .72+Math.sin(local*Math.PI)*.14;
+    const color=colors[chapter];
+    label.textContent='MORPHOS / 0'+(chapter+1)+' '+names[chapter];
+    const cx=w*.5, cy=h*.46, radius=Math.min(w,h)*.43;
+    const rot=time*.00007;
+    ctx.fillStyle=color;
+    for(let i=0;i<dustCount;i++){
+      const k=i*4, x=dust[k], y=dust[k+1], z=dust[k+2], tw=dust[k+3];
+      const px=cx+(x*Math.cos(rot)-z*Math.sin(rot))*Math.max(w,h)*.72;
+      const py=cy+(y*Math.max(w,h)*.72);
+      if(px<0||px>w||py<0||py>h)continue;
+      ctx.globalAlpha=.04+tw*.11; ctx.fillRect(px,py,tw>.85?1.5:1,tw>.85?1.5:1);
+    }
+    for(let i=0;i<count;i++){
+      const k=i*3, a=points[chapter], b=points[nextChapter];
+      const x=a[k]+(b[k]-a[k])*blend, y=a[k+1]+(b[k+1]-a[k+1])*blend, z=a[k+2]+(b[k+2]-a[k+2])*blend;
+      const rx=x*Math.cos(rot*.55)-z*Math.sin(rot*.55), rz=x*Math.sin(rot*.55)+z*Math.cos(rot*.55);
+      const perspective=1/(1.65-rz*.3);
+      let px=cx+rx*radius*scale*perspective, py=cy+y*radius*scale*perspective;
+      if(mouse){
+        const dx=px-mx,dy=py-my,dist=Math.hypot(dx,dy);
+        if(dist>1&&dist<120){const push=(1-dist/120)*24+Math.sin(dist*.08-time*.006)*3;px+=dx/dist*push;py+=dy/dist*push;}
       }
+      sx[i]=px;sy[i]=py;
     }
-    return data;
-  }
-  function buildFace() {
-    return makeShape(function (u, v) {
-      const a = u * Math.PI * 2, b = v * Math.PI;
-      let x = Math.sin(b) * Math.cos(a) * 0.66;
-      const y = Math.cos(b) * 0.84;
-      let z = Math.sin(b) * Math.sin(a) * 0.48;
-      if (y < -0.32) x *= 0.78;
-      if (z > 0 && Math.abs(x) > 0.19 && Math.abs(x) < 0.43 && y > -0.02 && y < 0.34) z *= 0.42;
-      if (z > 0 && Math.abs(x) < 0.13 && y > -0.28 && y < 0.3) z += 0.13 * (1 - Math.abs(y));
-      return [x, y, z];
-    });
-  }
-  function buildBrain() {
-    return makeShape(function (u, v) {
-      const a = u * Math.PI * 2, b = v * Math.PI;
-      const groove = Math.sin(a * 7 + b * 3) * Math.sin(b) * 0.035;
-      const lobe = Math.sign(Math.cos(a)) * 0.025 * Math.sin(b * 5);
-      const x = Math.sin(b) * Math.cos(a) * (0.7 + groove) + lobe;
-      const y = Math.cos(b) * 0.66 + Math.sin(a * 5) * 0.025 * Math.sin(b);
-      const z = Math.sin(b) * Math.sin(a) * (0.52 + groove);
-      return [x, y, z];
-    });
-  }
-  function buildBone() {
-    return makeShape(function (u, v) {
-      const t = v * 2 - 1, a = u * Math.PI * 2;
-      const endBulb = Math.pow(Math.abs(t), 3) * 0.18;
-      const proximal = Math.exp(-Math.pow((t + 0.72) / 0.18, 2)) * 0.09;
-      const radius = 0.075 + endBulb + proximal;
-      const centerX = 0.08 * Math.sin(t * 2.4) - (t < -0.65 ? 0.12 : 0);
-      const centerY = t * 0.76;
-      return [centerX + radius * Math.cos(a), centerY + 0.035 * Math.sin(a * 2), radius * Math.sin(a)];
-    });
-  }
-  function buildSkull() {
-    return makeShape(function (u, v) {
-      const a = u * Math.PI * 2, b = v * Math.PI;
-      let x = Math.sin(b) * Math.cos(a) * 0.65;
-      let y = Math.cos(b) * 0.82;
-      let z = Math.sin(b) * Math.sin(a) * 0.47;
-      if (y < -0.32) {
-        x *= 0.83;
-        z *= 0.72;
-      }
-      if (z > 0 && Math.abs(x) > 0.16 && Math.abs(x) < 0.43 && y > -0.05 && y < 0.32) z *= 0.28;
-      if (z > 0 && Math.abs(x) < 0.12 && y > -0.32 && y < 0.02) z *= 0.22;
-      return [x, y, z];
-    });
-  }
-  function makeDust(count) {
-    const data = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      const z = random() * 2 - 1;
-      const angle = random() * Math.PI * 2;
-      const radius = Math.sqrt(1 - z * z);
-      data[i * 4] = radius * Math.cos(angle);
-      data[i * 4 + 1] = z;
-      data[i * 4 + 2] = radius * Math.sin(angle);
-      data[i * 4 + 3] = 0.3 + random() * 0.7;
-    }
-    return data;
-  }
-
-  function resize() {
-    width = Math.max(1, window.innerWidth);
-    height = Math.max(1, window.innerHeight);
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    canvas.style.width = width + 'px';
-    canvas.style.height = height + 'px';
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  function setActive() {
-    active = !!chatContainer.querySelector('.hero-empty');
-    appShell.classList.toggle('ultron-scene-active', active);
-    tag.hidden = !active;
-    if (active && !label.textContent) label.textContent = 'MORPHOS  /  01  FACE MASK';
-    if (!active && !cleared) {
-      ctx.clearRect(0, 0, width, height);
-      cleared = true;
-    }
-  }
-  function pointerMove(event) {
-    mouseX = event.clientX;
-    mouseY = event.clientY;
-    mouseActive = true;
-  }
-  function draw(now) {
-    ctx.clearRect(0, 0, width, height);
-    const phase = mod((reduceMotion ? 0 : now * 0.00009) + manualOffset, 4);
-    const chapter = Math.floor(phase);
-    const local = phase - chapter;
-    const previousChapter = mod(chapter - 1, 4);
-    const blend = local < 0.2 ? smooth(local / 0.2) : 1;
-    const scale = local > 0.8 ? 0.72 + smooth((local - 0.8) / 0.2) * 1.7 : 0.68 + Math.sin(local * Math.PI) * 0.12;
-    const fade = local > 0.91 ? 1 - smooth((local - 0.91) / 0.09) : 1;
-    const color = mixColor(colors[previousChapter], colors[chapter], blend);
-    if (chapter !== chapterShown) {
-      chapterShown = chapter;
-      label.textContent = 'MORPHOS  /  0' + (chapter + 1) + '  ' + names[chapter];
-    }
-
-    const cx = width * 0.5;
-    const cy = height * 0.47;
-    const sceneRadius = Math.min(width, height) * 0.46;
-    const dustRadius = Math.max(width, height) * 0.7;
-    const rotation = now * 0.000055;
-
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.18;
-    for (let i = 0; i < dustCount; i++) {
-      const k = i * 4;
-      const x = dust[k], y = dust[k + 1], z = dust[k + 2], twinkle = dust[k + 3];
-      const rx = x * Math.cos(rotation) - z * Math.sin(rotation);
-      const rz = x * Math.sin(rotation) + z * Math.cos(rotation);
-      const perspective = 1 / (1.8 + rz * 0.28);
-      const px = cx + rx * dustRadius * perspective;
-      const py = cy + y * dustRadius * perspective;
-      if (px < 0 || px > width || py < 0 || py > height) continue;
-      ctx.globalAlpha = 0.06 + twinkle * 0.12;
-      ctx.fillRect(px, py, twinkle > 0.82 ? 1.5 : 1, twinkle > 0.82 ? 1.5 : 1);
-    }
-
-    const from = shapes[previousChapter], to = shapes[chapter];
-    const yaw = Math.sin(now * 0.00012) * 0.18;
-    const cosYaw = Math.cos(yaw), sinYaw = Math.sin(yaw);
-    for (let i = 0; i < pointsPerShape; i++) {
-      const k = i * 3;
-      const x = lerp(from[k], to[k], blend);
-      const y = lerp(from[k + 1], to[k + 1], blend);
-      const z = lerp(from[k + 2], to[k + 2], blend);
-      const rx = x * cosYaw - z * sinYaw;
-      const rz = x * sinYaw + z * cosYaw;
-      const perspective = 1 / (1.75 - rz * 0.32);
-      let px = cx + rx * sceneRadius * scale * perspective;
-      let py = cy + y * sceneRadius * scale * perspective;
-      if (mouseActive) {
-        const dx = px - mouseX, dy = py - mouseY;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        if (distance > 0.01 && distance < 125) {
-          const force = (1 - distance / 125) * 22;
-          const ripple = Math.sin(distance * 0.09 - now * 0.008) * 4;
-          px += (dx / distance) * (force + ripple);
-          py += (dy / distance) * (force + ripple);
-        }
-      }
-      screenX[i] = px;
-      screenY[i] = py;
-      screenZ[i] = rz;
-    }
-
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.13 * fade;
-    ctx.lineWidth = 0.65;
-    ctx.beginPath();
-    for (let row = 0; row < rows; row += 2) {
-      for (let col = 0; col < cols; col += 2) {
-        const i = row * cols + col;
-        if (col + 2 < cols) {
-          const j = i + 2;
-          ctx.moveTo(screenX[i], screenY[i]);
-          ctx.lineTo(screenX[j], screenY[j]);
-        }
-        if (row + 2 < rows) {
-          const j = i + cols * 2;
-          ctx.moveTo(screenX[i], screenY[i]);
-          ctx.lineTo(screenX[j], screenY[j]);
-        }
-      }
-    }
+    ctx.strokeStyle=color;ctx.globalAlpha=.13;ctx.lineWidth=.7;ctx.beginPath();
+    for(let i=0;i<count-10;i+=10){ctx.moveTo(sx[i],sy[i]);ctx.lineTo(sx[i+1],sy[i+1]);ctx.lineTo(sx[i+2],sy[i+2]);}
     ctx.stroke();
-
-    if (chapter === 3 && blend > 0.6) {
-      const eyeY = cy - sceneRadius * scale * 0.02;
-      const eyeX = sceneRadius * scale * 0.19;
-      ctx.fillStyle = '#010001';
-      ctx.globalAlpha = 0.65 * fade;
-      ctx.beginPath();
-      ctx.ellipse(cx - eyeX, eyeY, sceneRadius * scale * 0.105, sceneRadius * scale * 0.12, -0.12, 0, Math.PI * 2);
-      ctx.ellipse(cx + eyeX, eyeY, sceneRadius * scale * 0.105, sceneRadius * scale * 0.12, 0.12, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.fillStyle=color;
+    for(let i=0;i<count;i++){
+      ctx.globalAlpha=.45+(i%7)*.055;
+      ctx.beginPath();ctx.arc(sx[i],sy[i],.75+(i%4)*.16,0,Math.PI*2);ctx.fill();
     }
-
-    ctx.fillStyle = color;
-    for (let i = 0; i < pointsPerShape; i++) {
-      const depthAlpha = clamp(0.52 + screenZ[i] * 0.22, 0.22, 0.8) * fade;
-      ctx.globalAlpha = depthAlpha;
-      const radius = 0.8 + (i % 5) * 0.12;
-      ctx.beginPath();
-      ctx.arc(screenX[i], screenY[i], radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    if (mouseActive) {
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.16;
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      ctx.arc(mouseX, mouseY, 28 + Math.sin(now * 0.006) * 5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
+    if(mouse){ctx.globalAlpha=.2;ctx.strokeStyle=color;ctx.beginPath();ctx.arc(mx,my,30+Math.sin(time*.006)*5,0,Math.PI*2);ctx.stroke();}
+    ctx.globalAlpha=1;
   }
-
-  resize();
-  const observer = new MutationObserver(function () { setActive(); cleared = false; });
-  observer.observe(chatContainer, { childList: true, subtree: true });
-  window.addEventListener('resize', resize, { passive: true });
-  window.addEventListener('pointermove', pointerMove, { passive: true });
-  window.addEventListener('pointerleave', function () { mouseActive = false; }, { passive: true });
-  previous.addEventListener('click', function () { manualOffset -= 1; });
-  next.addEventListener('click', function () { manualOffset += 1; });
-  chatContainer.addEventListener('wheel', function (event) {
-    if (!active || event.target.closest('button, input, textarea, select, a')) return;
-    manualOffset += clamp(event.deltaY, -240, 240) * 0.0018;
-  }, { passive: true });
-
-  if (reduceMotion) {
-    canvas.style.backgroundImage = 'url("' + posterUrl + '")';
-    canvas.style.backgroundSize = 'cover';
-    canvas.style.backgroundPosition = 'center';
-    canvas.style.backgroundBlendMode = 'screen';
-    canvas.style.backgroundColor = '#010001';
-    canvas.style.backgroundRepeat = 'no-repeat';
+  fillShapes(); resize(); updateActive();
+  if(active) draw(0);
+  const observer=new MutationObserver(updateActive);
+  observer.observe(chat,{childList:true,subtree:true});
+  addEventListener('resize',resize,{passive:true});
+  addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY;mouse=true;},{passive:true});
+  addEventListener('pointerleave',()=>{mouse=false;},{passive:true});
+  prev.addEventListener('click',()=>{phaseOffset-=1;draw(performance.now());});
+  next.addEventListener('click',()=>{phaseOffset+=1;draw(performance.now());});
+  chat.addEventListener('wheel',e=>{if(active&&!e.target.closest('button,input,textarea,select,a')){phaseOffset+=Math.max(-240,Math.min(240,e.deltaY))*.002;draw(performance.now());}},{passive:true});
+  if(!reduce){
+    const frame=now=>{
+      raf=requestAnimationFrame(frame);
+      updateActive();
+      if(document.hidden||!active)return;
+      if(now-last<33)return;last=now;draw(now);
+    };
+    raf=requestAnimationFrame(frame);
   }
-  setActive();
-  if (active) draw(performance.now());
-  function frame(now) {
-    setActive();
-    raf = window.requestAnimationFrame(frame);
-    if (document.hidden || !active) {
-      if (!cleared) { ctx.clearRect(0, 0, width, height); cleared = true; }
-      return;
-    }
-    if (now - lastFrame < 32) return;
-    lastFrame = now;
-    cleared = false;
-    draw(now);
-  }
-  raf = window.requestAnimationFrame(frame);
-
-  window.addEventListener('pagehide', function () {
-    window.cancelAnimationFrame(raf);
-    observer.disconnect();
-    window.removeEventListener('resize', resize);
-    window.removeEventListener('pointermove', pointerMove);
-  }, { once: true });
+  addEventListener('pagehide',()=>{cancelAnimationFrame(raf);observer.disconnect();},{once:true});
 })();
