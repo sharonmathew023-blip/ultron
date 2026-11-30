@@ -317,6 +317,7 @@
     canvas.style.backgroundRepeat = 'no-repeat';
   }
   setActive();
+  if (active) draw(performance.now());
   function frame(now) {
     setActive();
     raf = window.requestAnimationFrame(frame);
