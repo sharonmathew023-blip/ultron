@@ -141,21 +141,21 @@ html:not([data-theme="dark"]) .msg-icon-btn.is-selected,html:not([data-theme="da
 .ultron-morphos-canvas{position:fixed;inset:0;display:block;width:100vw;height:100dvh;z-index:0;pointer-events:none;opacity:0;transition:opacity .55s ease;mix-blend-mode:screen;max-width:none!important;max-height:none!important}
 .app-shell{position:relative!important;z-index:1!important;isolation:isolate;background:transparent!important}
 .app-shell:has(.hero-empty) .ultron-morphos-canvas{opacity:.72}
-.app-shell.ultron-scene-active .main-view,.app-shell.ultron-scene-active .chat-scroll,.app-shell.ultron-scene-active .topbar,.app-shell.ultron-scene-active .composer-wrap{background:transparent!important}
-.app-shell.ultron-scene-active .topbar{border-bottom-color:rgba(255,255,255,.045)!important}
-.app-shell.ultron-scene-active .chat-scroll{position:relative!important}
+.app-shell:has(.hero-empty) .main-view,.app-shell:has(.hero-empty) .chat-scroll,.app-shell:has(.hero-empty) .topbar,.app-shell:has(.hero-empty) .composer-wrap{background:transparent!important}
+.app-shell:has(.hero-empty) .topbar{border-bottom-color:rgba(255,255,255,.045)!important}
+.app-shell:has(.hero-empty) .chat-scroll{position:relative!important}
 .ultron-scene-tag{position:fixed;z-index:3;top:76px;right:24px;display:flex;align-items:center;gap:12px;padding:7px 9px 7px 12px;border:1px solid rgba(255,255,255,.08);border-radius:999px;background:rgba(8,8,10,.42);color:rgba(255,255,255,.56);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:500 9px/1.2 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.12em;pointer-events:auto}
 .ultron-scene-tag[hidden]{display:none!important}
 .ultron-scene-label{white-space:nowrap}
 .ultron-scene-controls{display:flex;gap:3px}
 .ultron-scene-controls button{width:23px;height:23px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.09);border-radius:50%;background:rgba(255,255,255,.04);color:rgba(255,255,255,.8);font:400 17px/1 Arial,sans-serif;cursor:pointer}
 .ultron-scene-controls button:hover,.ultron-scene-controls button:focus-visible{background:rgba(255,255,255,.14);outline:1px solid rgba(255,255,255,.22)}
-.app-shell.ultron-scene-active .hero-mark{position:relative;z-index:2;color:#fff;filter:drop-shadow(0 0 12px rgba(57,220,232,.18))!important}
-.app-shell.ultron-scene-active .hero-greeting,.app-shell.ultron-scene-active .hero-sub,.app-shell.ultron-scene-active .engine-readout,.app-shell.ultron-scene-active .quick-actions,.app-shell.ultron-scene-active .ultron-intro-card{position:relative;z-index:2}
-.app-shell.ultron-scene-active .starter-tile{background:rgba(15,15,18,.76)!important;border-color:rgba(255,255,255,.09)!important;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-.app-shell.ultron-scene-active .starter-tile:hover{background:rgba(25,25,30,.9)!important;border-color:rgba(57,220,232,.28)!important}
-.app-shell.ultron-scene-active .composer-box{background:rgba(13,13,16,.86)!important;border-color:rgba(255,255,255,.11)!important;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
-@media(max-width:860px){.ultron-scene-tag{top:64px;right:12px;padding:6px 7px 6px 10px;font-size:8px}.ultron-scene-controls button{width:22px;height:22px}.app-shell.ultron-scene-active .ultron-morphos-canvas{opacity:.58}}
-@media(max-width:520px){.ultron-scene-tag{top:62px;right:10px;gap:7px}.app-shell.ultron-scene-active .hero-mark{margin-bottom:18px!important}}
+.app-shell:has(.hero-empty) .hero-mark{position:relative;z-index:2;color:#fff;filter:drop-shadow(0 0 12px rgba(57,220,232,.18))!important}
+.app-shell:has(.hero-empty) .hero-greeting,.app-shell:has(.hero-empty) .hero-sub,.app-shell:has(.hero-empty) .engine-readout,.app-shell:has(.hero-empty) .quick-actions,.app-shell:has(.hero-empty) .ultron-intro-card{position:relative;z-index:2}
+.app-shell:has(.hero-empty) .starter-tile{background:rgba(15,15,18,.76)!important;border-color:rgba(255,255,255,.09)!important;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.app-shell:has(.hero-empty) .starter-tile:hover{background:rgba(25,25,30,.9)!important;border-color:rgba(57,220,232,.28)!important}
+.app-shell:has(.hero-empty) .composer-box{background:rgba(13,13,16,.86)!important;border-color:rgba(255,255,255,.11)!important;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+@media(max-width:860px){.ultron-scene-tag{top:64px;right:12px;padding:6px 7px 6px 10px;font-size:8px}.ultron-scene-controls button{width:22px;height:22px}.app-shell:has(.hero-empty) .ultron-morphos-canvas{opacity:.58}}
+@media(max-width:520px){.ultron-scene-tag{top:62px;right:10px;gap:7px}.app-shell:has(.hero-empty) .hero-mark{margin-bottom:18px!important}}
 @media(prefers-reduced-motion:reduce){.ultron-morphos-canvas,.ultron-scene-controls button{transition:none!important}}
 
