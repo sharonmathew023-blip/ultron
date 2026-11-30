@@ -2104,7 +2104,27 @@ function extractArtifactFromReply(markdown) {
   const css = blocks.filter(block => block.language === 'css').map(block => block.code).join('\n\n');
   const js = blocks.filter(block => ['js', 'javascript'].includes(block.language)).map(block => block.code).join('\n\n');
   if (!new RegExp('<html[\\s>]', 'i').test(code)) {
-    code = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + code + '\n</body></html>';
+    code = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + code + '\n
+<style id="ultron-compact-typography">
+  /* Slightly denser typography across the ULTRON interface. */
+  html{font-size:14px!important}
+  body{font-size:13px!important}
+  .drawer-nav-item,.pinned-item{font-size:13px!important}
+  .chats-section .thread-item,.pinned-chat-item{font-size:12.5px!important}
+  .drawer-section-label{font-size:10px!important}
+  .drawer-chat-btn{font-size:12.5px!important}
+  .model-selector,#modelSelect.model-selector{font-size:12px!important}
+  .working-chat-name{font-size:12px!important}
+  .chat-options-menu button{font-size:12.5px!important}
+  .composer-textarea{font-size:13px!important}
+  .quick-action{font-size:12px!important}
+  .starter-copy strong{font-size:11.5px!important}
+  .starter-copy small{font-size:9.5px!important}
+  .mode-toggle-btn{font-size:10.5px!important}
+  .msg-assistant{font-size:.94rem!important;line-height:1.68!important}
+  .msg-user{font-size:.9rem!important}
+</style>
+</body></html>';
   }
   if (css && !new RegExp('<style[\\s>]', 'i').test(code)) {
     const style = '<style>\n' + css.replace(/<\/style/gi, '<\\/style') + '\n.slash-command-menu{position:absolute;left:14px;right:14px;bottom:calc(100% + 10px);z-index:80;max-height:52vh;overflow:auto;padding:7px;background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:14px;box-shadow:0 16px 42px rgba(0,0,0,.28)}.slash-command-menu[hidden]{display:none!important}.slash-command-heading{padding:7px 9px 5px;color:var(--text-muted);font-size:.68rem;text-transform:uppercase;letter-spacing:.08em}.slash-command-item{display:flex;width:100%;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:9px;background:transparent;color:var(--text-primary);text-align:left;cursor:pointer}.slash-command-item.active,.slash-command-item:hover{background:var(--bg-elevated)}.slash-command-name{font-family:var(--font-mono);font-size:.82rem;min-width:112px;color:var(--accent-terracotta)}.slash-command-desc{font-size:.76rem;color:var(--text-secondary)}.composer-box{position:relative</style>';
