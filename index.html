@@ -1295,7 +1295,7 @@ function initializeGoogleSignIn(attempt=0) {
       slot.replaceChildren();
       const availableWidth = Math.floor(slot.getBoundingClientRect().width || 260);
       const buttonWidth = Math.max(200, Math.min(320, availableWidth));
-      window.google.accounts.id.renderButton(slot,{type:'standard',theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:buttonWidth,logo_alignment:'left'});
+      window.google.accounts.id.renderButton(slot,{type:'standard',theme:'outline',size:'large',shape:'pill',text:'continue_with',width:buttonWidth,logo_alignment:'left'});
       if (getGoogleCredential()) {
         document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
         const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
@@ -2123,6 +2123,18 @@ function extractArtifactFromReply(markdown) {
   .mode-toggle-btn{font-size:10.5px!important}
   .msg-assistant{font-size:.94rem!important;line-height:1.68!important}
   .msg-user{font-size:.9rem!important}
+</style>
+<style id="ultron-auth-visibility-fix">
+.auth-gate{background:rgba(0,0,0,.44)!important;backdrop-filter:blur(5px)!important}
+.auth-card{width:min(100%,380px)!important;padding:24px 22px!important;background:var(--bg-surface)!important;border-color:rgba(255,255,255,.14)!important}
+.auth-brand{margin-bottom:18px!important}
+.auth-card h1{font-size:clamp(1.3rem,4.4vw,1.6rem)!important;line-height:1.22!important}
+.auth-card p{font-size:.86rem!important;line-height:1.5!important;margin-bottom:16px!important}
+.google-signin-slot{min-height:48px!important;margin:8px auto 18px!important}
+#googleSignInButton:empty::before{content:"Loading Google sign-in…";display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--border-hairline);border-radius:999px;color:var(--text-secondary);font:500 13px var(--font-sans)}
+.auth-privacy{font-size:.75rem!important}
+.auth-error{font-size:.75rem!important}
+@media(max-height:650px){.auth-gate{align-items:flex-start!important;overflow-y:auto!important;padding:18px 14px!important}.auth-card{margin:auto!important;padding:20px 18px!important}.auth-brand{margin-bottom:12px!important}.auth-card p{margin-bottom:12px!important}}
 </style>
 </body></html>';
   }
