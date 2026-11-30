@@ -2105,37 +2105,6 @@ function extractArtifactFromReply(markdown) {
   const js = blocks.filter(block => ['js', 'javascript'].includes(block.language)).map(block => block.code).join('\n\n');
   if (!new RegExp('<html[\\s>]', 'i').test(code)) {
     code = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + code + '\n
-<style id="ultron-compact-typography">
-  /* Slightly denser typography across the ULTRON interface. */
-  html{font-size:14px!important}
-  body{font-size:13px!important}
-  .drawer-nav-item,.pinned-item{font-size:13px!important}
-  .chats-section .thread-item,.pinned-chat-item{font-size:12.5px!important}
-  .drawer-section-label{font-size:10px!important}
-  .drawer-chat-btn{font-size:12.5px!important}
-  .model-selector,#modelSelect.model-selector{font-size:12px!important}
-  .working-chat-name{font-size:12px!important}
-  .chat-options-menu button{font-size:12.5px!important}
-  .composer-textarea{font-size:13px!important}
-  .quick-action{font-size:12px!important}
-  .starter-copy strong{font-size:11.5px!important}
-  .starter-copy small{font-size:9.5px!important}
-  .mode-toggle-btn{font-size:10.5px!important}
-  .msg-assistant{font-size:.94rem!important;line-height:1.68!important}
-  .msg-user{font-size:.9rem!important}
-</style>
-<style id="ultron-auth-visibility-fix">
-.auth-gate{background:rgba(0,0,0,.44)!important;backdrop-filter:blur(5px)!important}
-.auth-card{width:min(100%,380px)!important;padding:24px 22px!important;background:var(--bg-surface)!important;border-color:rgba(255,255,255,.14)!important}
-.auth-brand{margin-bottom:18px!important}
-.auth-card h1{font-size:clamp(1.3rem,4.4vw,1.6rem)!important;line-height:1.22!important}
-.auth-card p{font-size:.86rem!important;line-height:1.5!important;margin-bottom:16px!important}
-.google-signin-slot{min-height:48px!important;margin:8px auto 18px!important}
-#googleSignInButton:empty::before{content:"Loading Google sign-in…";display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--border-hairline);border-radius:999px;color:var(--text-secondary);font:500 13px var(--font-sans)}
-.auth-privacy{font-size:.75rem!important}
-.auth-error{font-size:.75rem!important}
-@media(max-height:650px){.auth-gate{align-items:flex-start!important;overflow-y:auto!important;padding:18px 14px!important}.auth-card{margin:auto!important;padding:20px 18px!important}.auth-brand{margin-bottom:12px!important}.auth-card p{margin-bottom:12px!important}}
-</style>
 </body></html>';
   }
   if (css && !new RegExp('<style[\\s>]', 'i').test(code)) {
@@ -3111,19 +3080,17 @@ renderSkillList();
 
 <style id="ultron-compact-typography">
 html{font-size:14px!important}body{font-size:13px!important}
-.drawer-nav-item,.pinned-item{font-size:13px!important}
-.chats-section .thread-item,.pinned-chat-item,.drawer-chat-btn{font-size:12.5px!important}
+.drawer-nav-item,.pinned-item{font-size:13px!important}.chats-section .thread-item,.pinned-chat-item,.drawer-chat-btn{font-size:12.5px!important}
 .drawer-section-label{font-size:10px!important}.model-selector,#modelSelect.model-selector,.working-chat-name{font-size:12px!important}
-.chat-options-menu button{font-size:12.5px!important}.composer-textarea{font-size:13px!important}
-.quick-action{font-size:12px!important}.starter-copy strong{font-size:11.5px!important}.starter-copy small{font-size:9.5px!important}
-.mode-toggle-btn{font-size:10.5px!important}.msg-assistant{font-size:.94rem!important;line-height:1.68!important}.msg-user{font-size:.9rem!important}
+.chat-options-menu button{font-size:12.5px!important}.composer-textarea{font-size:13px!important}.quick-action{font-size:12px!important}
+.starter-copy strong{font-size:11.5px!important}.starter-copy small{font-size:9.5px!important}.mode-toggle-btn{font-size:10.5px!important}
+.msg-assistant{font-size:.94rem!important;line-height:1.68!important}.msg-user{font-size:.9rem!important}
 </style>
 <style id="ultron-auth-visibility-fix">
 .auth-gate{background:rgba(0,0,0,.44)!important;backdrop-filter:blur(5px)!important}
 .auth-card{width:min(100%,380px)!important;padding:24px 22px!important;background:var(--bg-surface)!important;border-color:rgba(255,255,255,.14)!important}
 .auth-brand{margin-bottom:18px!important}.auth-card h1{font-size:clamp(1.3rem,4.4vw,1.6rem)!important;line-height:1.22!important}
-.auth-card p{font-size:.86rem!important;line-height:1.5!important;margin-bottom:16px!important}
-.google-signin-slot{min-height:48px!important;margin:8px auto 18px!important}
+.auth-card p{font-size:.86rem!important;line-height:1.5!important;margin-bottom:16px!important}.google-signin-slot{min-height:48px!important;margin:8px auto 18px!important}
 #googleSignInButton:empty::before{content:"Loading Google sign-in…";display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--border-hairline);border-radius:999px;color:var(--text-secondary);font:500 13px var(--font-sans)}
 .auth-privacy{font-size:.75rem!important}.auth-error{font-size:.75rem!important}
 @media(max-height:650px){.auth-gate{align-items:flex-start!important;overflow-y:auto!important;padding:18px 14px!important}.auth-card{margin:auto!important;padding:20px 18px!important}.auth-brand{margin-bottom:12px!important}.auth-card p{margin-bottom:12px!important}}
