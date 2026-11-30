@@ -140,7 +140,7 @@ html:not([data-theme="dark"]) .msg-icon-btn.is-selected,html:not([data-theme="da
 /* Morphos-inspired ULTRON home scene */
 .ultron-morphos-canvas{position:fixed;inset:0;display:block;width:100vw;height:100dvh;z-index:0;pointer-events:none;opacity:0;transition:opacity .55s ease;mix-blend-mode:screen;max-width:none!important;max-height:none!important}
 .app-shell{position:relative!important;z-index:1!important;isolation:isolate;background:transparent!important}
-.app-shell.ultron-scene-active .ultron-morphos-canvas{opacity:.72}
+.app-shell:has(.hero-empty) .ultron-morphos-canvas{opacity:.72}
 .app-shell.ultron-scene-active .main-view,.app-shell.ultron-scene-active .chat-scroll,.app-shell.ultron-scene-active .topbar,.app-shell.ultron-scene-active .composer-wrap{background:transparent!important}
 .app-shell.ultron-scene-active .topbar{border-bottom-color:rgba(255,255,255,.045)!important}
 .app-shell.ultron-scene-active .chat-scroll{position:relative!important}
