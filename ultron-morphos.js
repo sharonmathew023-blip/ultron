@@ -1,94 +1,62 @@
-/* ULTRON Morphos: launch the supplied original Scrollhaus anatomy experience. */
+/* ULTRON Morphos: quiet, non-interactive home-screen background. */
 (() => {
   'use strict';
   const chat = document.getElementById('chatContainer');
-  if (!chat || document.getElementById('ultronMorphosLaunch')) return;
+  const main = document.querySelector('.main-view');
+  if (!chat || !main || document.getElementById('ultronMorphosBackground')) return;
 
-  const originalUrl = 'https://scrollhaus.ai/sites/morphos/';
-  const launch = document.createElement('a');
-  launch.id = 'ultronMorphosLaunch';
-  launch.href = originalUrl;
-  launch.textContent = 'OPEN ORIGINAL MORPHOS ↗';
-  launch.setAttribute('role', 'button');
-  launch.setAttribute('aria-label', 'Open the original Morphos anatomy experience');
-  Object.assign(launch.style, {
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    margin: '4px auto 18px', padding: '11px 18px', gap: '8px',
-    border: '1px solid var(--border-hairline)', borderRadius: '999px',
-    background: 'var(--bg-surface)', color: 'var(--text-primary)',
-    font: '600 11px/1.2 var(--font-sans, sans-serif)',
-    letterSpacing: '.12em', textDecoration: 'none', cursor: 'pointer',
-    transition: 'background .18s ease, border-color .18s ease'
-  });
-
-  const overlay = document.createElement('div');
-  overlay.id = 'ultronMorphosOverlay';
-  overlay.hidden = true;
-  Object.assign(overlay.style, {
-    position: 'fixed', inset: '0', zIndex: '99999',
-    background: '#010001', display: 'none'
+  const host = document.createElement('div');
+  host.id = 'ultronMorphosBackground';
+  host.setAttribute('aria-hidden', 'true');
+  Object.assign(host.style, {
+    position: 'absolute', inset: '0', zIndex: '0', overflow: 'hidden',
+    pointerEvents: 'none', opacity: '0', transition: 'opacity 900ms ease',
+    background: '#08090d'
   });
 
   const frame = document.createElement('iframe');
-  frame.title = 'Morphos: Anatomy in Motion, original Scrollhaus experience';
-  frame.src = originalUrl;
+  frame.title = '';
+  frame.tabIndex = -1;
+  frame.setAttribute('aria-hidden', 'true');
+  frame.src = 'https://scrollhaus.ai/sites/morphos/';
   frame.loading = 'lazy';
-  frame.allow = 'fullscreen';
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.referrerPolicy = 'strict-origin';
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   Object.assign(frame.style, {
-    position: 'absolute', inset: '0', width: '100%', height: '100%',
-    border: '0', background: '#010001'
+    position: 'absolute', width: '100%', height: '100%', inset: '0',
+    border: '0', pointerEvents: 'none', opacity: '.22',
+    filter: 'grayscale(1) saturate(.55) contrast(.85)',
+    transform: 'scale(1.12)', transformOrigin: 'center center'
   });
 
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.textContent = '← BACK TO ULTRON';
-  close.setAttribute('aria-label', 'Close Morphos and return to ULTRON');
-  Object.assign(close.style, {
-    position: 'absolute', zIndex: '2', top: 'max(14px, env(safe-area-inset-top))',
-    left: 'max(14px, env(safe-area-inset-left))', padding: '11px 15px',
-    border: '1px solid rgba(255,255,255,.22)', borderRadius: '999px',
-    background: 'rgba(10,10,12,.78)', color: '#fff',
-    font: '600 11px/1.2 system-ui, sans-serif', letterSpacing: '.1em',
-    cursor: 'pointer', backdropFilter: 'blur(12px)'
+  const shade = document.createElement('div');
+  Object.assign(shade.style, {
+    position: 'absolute', inset: '0',
+    background: 'linear-gradient(180deg, rgba(8,9,13,.54), rgba(8,9,13,.76))'
   });
+  host.append(frame, shade);
+  main.prepend(host);
 
-  function openMorphos(event) {
-    event.preventDefault();
-    overlay.hidden = false;
-    overlay.style.display = 'block';
-    document.body.style.overflow = 'hidden';
-    close.focus({preventScroll:true});
-  }
-  function closeMorphos() {
-    overlay.hidden = true;
-    overlay.style.display = 'none';
-    document.body.style.overflow = '';
-    launch.focus({preventScroll:true});
-  }
-  launch.addEventListener('click', openMorphos);
-  close.addEventListener('click', closeMorphos);
-  overlay.append(frame, close);
-  document.body.append(overlay);
+  const style = document.createElement('style');
+  style.textContent = `
+    .main-view{position:relative!important;isolation:isolate}
+    #ultronMorphosBackground{z-index:0!important}
+    .main-view>.topbar,.main-view>.chat-scroll,.main-view>.composer-wrap{position:relative;z-index:1}
+    .main-view>.topbar{background:transparent!important}
+    .main-view>.chat-scroll{background:transparent!important}
+    #chatContainer{position:relative;z-index:1}
+    #chatContainer .hero-empty{background:transparent!important}
+    @media(prefers-reduced-motion:reduce){#ultronMorphosBackground{transition:none}}
+  `;
+  document.head.append(style);
 
-  function placeLaunch() {
-    const hero = chat.querySelector('.hero-empty');
-    if (!hero) {
-      launch.remove();
-      if (!overlay.hidden) closeMorphos();
-      return;
-    }
-    if (!launch.isConnected) {
-      const sub = hero.querySelector('.hero-sub');
-      if (sub) sub.insertAdjacentElement('afterend', launch);
-      else hero.append(launch);
-    }
+  function sync() {
+    const isHome = !!chat.querySelector('.hero-empty');
+    host.style.opacity = isHome ? '1' : '0';
+    host.style.visibility = isHome ? 'visible' : 'hidden';
   }
-  placeLaunch();
-  const observer = new MutationObserver(placeLaunch);
+  sync();
+  const observer = new MutationObserver(sync);
   observer.observe(chat, {childList:true,subtree:true});
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !overlay.hidden) closeMorphos();
-  });
   window.addEventListener('pagehide', () => observer.disconnect(), {once:true});
 })();
