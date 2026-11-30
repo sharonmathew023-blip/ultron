@@ -167,6 +167,7 @@
     active = !!chatContainer.querySelector('.hero-empty');
     appShell.classList.toggle('ultron-scene-active', active);
     tag.hidden = !active;
+    if (active && !label.textContent) label.textContent = 'MORPHOS  /  01  FACE MASK';
     if (!active && !cleared) {
       ctx.clearRect(0, 0, width, height);
       cleared = true;
@@ -317,6 +318,7 @@
   }
   setActive();
   function frame(now) {
+    setActive();
     raf = window.requestAnimationFrame(frame);
     if (document.hidden || !active) {
       if (!cleared) { ctx.clearRect(0, 0, width, height); cleared = true; }
