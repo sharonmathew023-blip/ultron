@@ -230,7 +230,8 @@ function createFakeDom({ innerWidth = 390, innerHeight = 844 } = {}) {
   const chatContextMenu = makeById("chatContextMenu", "div");
   chatContextMenu.hidden = true;
   const body = new FakeElement("body");
-  body.appendChild(chatContextMenu);
+  const mainView = new FakeElement("main");
+  mainView.appendChild(chatContextMenu);
   const chatOptionsMenu = makeById("chatOptionsMenu", "div");
   chatOptionsMenu.hidden = true;
 
