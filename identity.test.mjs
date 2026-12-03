@@ -57,7 +57,7 @@ test("ULTRON matches the user's language and script", () => {
   assert.match(ULTRON_IDENTITY_PROMPT, /Hindi gets Hindi/i);
 });
 
-\ntest("ULTRON adapts language, script, and tone without treating profanity as a refusal trigger", () => {
+test("ULTRON adapts language, script, and tone without treating profanity as a refusal trigger", () => {
   assert.match(ULTRON_IDENTITY_PROMPT, /ADAPTIVE LANGUAGE AND TONE/);
   assert.match(ULTRON_IDENTITY_PROMPT, /Match the user's tone and intensity/);
   assert.match(ULTRON_IDENTITY_PROMPT, /Do not censor ordinary profanity/i);
@@ -68,7 +68,7 @@ test("ULTRON matches the user's language and script", () => {
 test("Unhinged toggle injects its server-owned personality prompt", () => {
   const input = { ultron_personality: "unhinged", messages: [{ role: "user", content: "Roast me" }] };
   applyUltronIdentity(input);
-  const systemText = input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\\n");
+  const systemText = input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
   assert.match(systemText, /UNHINGED PERSONALITY MODE/);
   assert.match(systemText, /Malayalam swear words, Manglish profanity/);
 });
