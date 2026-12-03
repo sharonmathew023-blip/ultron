@@ -82,6 +82,8 @@ export default {
       const auth = await authenticateGoogleRequest(request, env);
       if (!auth.identity) return fail(auth.status, auth.message);
       if (!isUltronOwner(auth.identity, env)) return fail(env.ULTRON_OWNER_EMAIL ? 403 : 503, env.ULTRON_OWNER_EMAIL ? "Sign in as owner to use app tools." : "Owner access is not configured. Add the ULTRON_OWNER_EMAIL Worker secret.");
+      const browseLimited = await enforceEndpointRateLimit(request, env, "browse", auth.identity.sub, fail, "Too many website reading requests. Wait a minute and try again.");
+      if (browseLimited) return browseLimited;
       if (!getBrowseAllowedHosts(env).size) return fail(503, "Website browsing is disabled. Configure BROWSE_ALLOWED_HOSTS with exact trusted hostnames in Worker settings.");
       try {
         let input = {};
@@ -128,6 +130,8 @@ export default {
     if (request.method === "GET" && path === "/account/access") {
       const auth = await authenticateGoogleRequest(request, env);
       if (!auth.identity) return fail(auth.status, auth.message);
+      const accessLimited = await enforceEndpointRateLimit(request, env, "account-access", auth.identity.sub, fail, "Too many account access checks. Wait a minute and try again.");
+      if (accessLimited) return accessLimited;
       return reply({ connectedAppsAvailable: isUltronOwner(auth.identity, env) });
     }
 
@@ -136,10 +140,20 @@ export default {
     if (path === "/conversations" || path === "/memory") {
       const auth = await authenticateGoogleRequest(request, env);
       if (!auth.identity) return fail(auth.status, auth.message);
+      const kind = path === "/conversations" ? "conversations" : "memory";
+      if (!["GET", "PUT"].includes(request.method)) return fail(405, "Use GET or PUT for this resource.", { Allow: "GET, PUT, OPTIONS" });
+      const storeLimited = await enforceEndpointRateLimit(
+        request,
+        env,
+        `store:${kind}:${request.method.toLowerCase()}`,
+        auth.identity.sub,
+        fail,
+        "Too many storage sync requests. Wait a minute and try again."
+      );
+      if (storeLimited) return storeLimited;
       if (!env.ULTRON_STATE || typeof env.ULTRON_STATE.get !== "function" || typeof env.ULTRON_STATE.put !== "function") {
         return fail(503, "Persistent storage is not configured. Ask the site owner to check the ULTRON_STATE KV binding.");
       }
-      const kind = path === "/conversations" ? "conversations" : "memory";
       const key = userStoreKey(auth.identity.sub, kind);
       if (request.method === "GET") {
         try {
@@ -149,7 +163,6 @@ export default {
           return fail(503, "Could not load your saved data. Please try again.");
         }
       }
-      if (request.method !== "PUT") return fail(405, "Use GET or PUT for this resource.", { Allow: "GET, PUT, OPTIONS" });
       let payload;
       try {
         const raw = await readStreamTextLimited(request.body, kind === "conversations" ? 128_000 : 16_000);
@@ -174,6 +187,8 @@ export default {
       const auth = await authenticateGoogleRequest(request, env);
       if (!auth.identity) return fail(auth.status, auth.message);
       if (!isUltronOwner(auth.identity, env)) return fail(env.ULTRON_OWNER_EMAIL ? 403 : 503, env.ULTRON_OWNER_EMAIL ? "Sign in as owner to use app tools." : "Owner access is not configured. Add the ULTRON_OWNER_EMAIL Worker secret.");
+      const composioLimited = await enforceEndpointRateLimit(request, env, "composio", auth.identity.sub, fail, "Too many connected-app requests. Wait a minute and try again.");
+      if (composioLimited) return composioLimited;
       if (!env.COMPOSIO_API_KEY) return fail(503, "Missing COMPOSIO_API_KEY Worker secret. Add your Composio Consumer API key in Cloudflare and deploy.");
 
       try {
@@ -191,11 +206,15 @@ export default {
           const toolkit = String(input.toolkit || "github").toLowerCase();
           if (toolkit !== "github") return fail(400, "This connector setup currently supports GitHub only.");
           const connected = await mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [toolkit], reinitiate_all: false });
-          const redirectUrl = findComposioField(connected, ["redirect_url", "redirectUrl"]);
+          const rawRedirectUrl = findComposioField(connected, ["redirect_url", "redirectUrl"]);
+          const safeRedirectUrl = rawRedirectUrl == null ? null : normalizeComposioRedirectUrl(String(rawRedirectUrl));
+          if (rawRedirectUrl != null && String(rawRedirectUrl).trim() && !safeRedirectUrl) {
+            return fail(502, "Composio returned an untrusted authorization URL.");
+          }
           const connectedAccountId = findComposioField(connected, ["connected_account_id", "connectedAccountId"]);
           const connectionState = findComposioField(connected, ["status", "state"]);
           const isConnected = Boolean(connectedAccountId) || ["active", "connected"].includes(String(connectionState || "").toLowerCase());
-          return reply({ ok: true, connected: isConnected, redirectUrl: typeof redirectUrl === "string" ? redirectUrl : null, connectedAccountId, data: connected });
+          return reply({ ok: true, connected: isConnected, redirectUrl: safeRedirectUrl, connectedAccountId, data: connected });
         }
 
         if (request.method === "GET" && path === "/composio/status") {
@@ -861,6 +880,43 @@ function isAllowedBrowseUrl(target, env) {
   return getBrowseAllowedHosts(env).has(host);
 }
 
+const COMPOSIO_REDIRECT_HOSTS = new Set(["connect.composio.dev"]);
+
+function normalizeComposioRedirectUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let target;
+  try { target = new URL(value.trim()); } catch { return null; }
+  if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443")) {
+    return null;
+  }
+  const host = normalizeBrowseHostname(target.hostname);
+  if (!COMPOSIO_REDIRECT_HOSTS.has(host)) return null;
+  return target.toString();
+}
+
+async function enforceEndpointRateLimit(request, env, namespace, subject, fail, message) {
+  const userLimiter = env && env.ULTRON_USER_LIMITER && typeof env.ULTRON_USER_LIMITER.limit === "function"
+    ? env.ULTRON_USER_LIMITER
+    : null;
+  if (userLimiter && subject) {
+    const userLimit = await userLimiter.limit({ key: `${namespace}:user:${String(subject)}` });
+    if (!userLimit || !userLimit.success) {
+      return fail(429, message || "Too many requests. Wait a minute and try again.", { "Retry-After": "60" });
+    }
+  }
+  const ipLimiter = env && env.ULTRON_IP_LIMITER && typeof env.ULTRON_IP_LIMITER.limit === "function"
+    ? env.ULTRON_IP_LIMITER
+    : null;
+  if (ipLimiter) {
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const ipLimit = await ipLimiter.limit({ key: `${namespace}:ip:${clientIp}` });
+    if (!ipLimit || !ipLimit.success) {
+      return fail(429, "Too many requests from this network. Wait a minute and try again.", { "Retry-After": "60" });
+    }
+  }
+  return null;
+}
+
 function extractPageText(source, contentType) {
   if (/text\/plain/i.test(contentType)) return { title: "Text page", content: source.replace(/\s+/g, " ").trim(), html: "" };
   const title = (source.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [,""])[1]
@@ -1272,7 +1328,7 @@ async function callGemini(chain, body, apiKey, health) {
       if (totalAttempts >= MAX_TOTAL_GEMINI_ATTEMPTS) return { error: busyError(last) };
       totalAttempts++;
       const left = TOTAL_BUDGET_MS - (Date.now() - started);
-      if (left < MIN_ATTEMPT_MS) return { error: busyError(tried, last) };
+      if (left < MIN_ATTEMPT_MS) return { error: busyError(last) };
 
       const outcome = await callModel(model, body, apiKey, Math.min(HEADERS_TIMEOUT_MS, left));
       if (outcome.res) { // this model answered
@@ -1302,7 +1358,7 @@ async function callGemini(chain, body, apiKey, health) {
       else await health.mark(model, COOLDOWN_MS.overloaded, "overloaded");
     }
   }
-  return { error: busyError(tried, last) };
+  return { error: busyError(last) };
 }
 
 // Every model in the chain is busy: say that once, instead of echoing one model's error.
@@ -1588,9 +1644,9 @@ function corsFor(request, env) {
   const configured = String(env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter((s) => s && s !== "*");
   const list = configured.length ? configured : ["https://sharonmathew023-blip.github.io"];
   const headers = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    "Access-Control-Expose-Headers": "Retry-After, X-ULTRON-Model, X-ULTRON-Fallback, X-ULTRON-Image-Model, X-ULTRON-Image-Prompt",
+    "Access-Control-Expose-Headers": "Retry-After, X-ULTRON-Model, X-ULTRON-Fallback, X-ULTRON-Route, X-ULTRON-Image-Model, X-ULTRON-Image-Action, X-ULTRON-Image-Prompt",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };

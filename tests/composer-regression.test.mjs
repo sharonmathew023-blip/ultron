@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const source = html + "\n" + css;
@@ -62,4 +63,247 @@ test("connected-app controls are shown only when the Worker confirms owner acces
   assert.ok(html.includes("connectedAppsAvailable = response.ok && data.connectedAppsAvailable === true"));
   assert.ok(html.includes("section.style.display = connectedAppsAvailable ? '' : 'none'"));
   assert.ok(html.includes("if (section) section.style.display = 'none'"));
+});
+
+test("shared showToast helper is defined and no undefined toast() calls remain", () => {
+  assert.match(html, /function showToast\(message,/);
+  assert.match(html, /function showFeedbackThanks\(\)\{showToast\(/);
+  assert.doesNotMatch(html, /(^|[^A-Za-z0-9_$.])toast\(/);
+  assert.match(html, /showToast\('Reattach the original files, then tap Retry again\.'\)/);
+});
+
+test("extractArtifactFromReply does not inject host CSS and UI strings have no double-escaped newlines", () => {
+  const fnMatch = html.match(/function extractArtifactFromReply\(markdown\) \{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, "expected extractArtifactFromReply in index.html");
+  const ctx = {};
+  vm.runInNewContext(fnMatch[0], ctx);
+  const artifact = ctx.extractArtifactFromReply("```html\n<div>hi</div>\n```\n```css\nbody{color:red}\n```");
+  assert.ok(artifact && artifact.code);
+  assert.doesNotMatch(artifact.code, /\.slash-command-menu|\.composer-box\{position:relative/);
+  assert.match(artifact.code, /<style>\nbody\{color:red\}\n<\/style>/);
+
+  assert.doesNotMatch(html, /\*\*Saved ULTRON memories\*\*\\\\n/);
+  assert.doesNotMatch(html, /\*\*Couldn't complete the request\*\*\\\\n/);
+  assert.doesNotMatch(html, /I don't know the answer bro\\\\n/);
+  assert.doesNotMatch(html, /\*\*Couldn't get a reply\*\*\\\\n/);
+});
+
+test("clicking an older artifact pill opens that older artifact instead of state.activeArtifact", () => {
+  const formatMatch = html.match(/function formatMarkdown\(markdown\) \{[\s\S]*?return output\.join\('\\n'\);\n\}/)?.[0];
+  const renderMatch = html.match(/function renderChat\(\) \{[\s\S]*?scroll\.scrollTop = scroll\.scrollHeight;\n\}/)?.[0];
+  const artifactFnsMatch = html.match(/function sanitizeArtifactRecord\(raw[\s\S]*?function openArtifactPane\(targetArtifact\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(formatMatch && renderMatch && artifactFnsMatch, "expected formatMarkdown, renderChat, and artifact helpers");
+
+  const makeEl = (tag) => {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: "",
+      textContent: "",
+      dataset: {},
+      children: [],
+      listeners: {},
+      classList: {
+        items: new Set(),
+        add(c) { this.items.add(c); },
+        remove(c) { this.items.delete(c); },
+        contains(c) { return this.items.has(c); },
+      },
+      set innerHTML(v) { this._innerHTML = v; if (!v) this.children = []; },
+      get innerHTML() { return this._innerHTML || ""; },
+      appendChild(c) { this.children.push(c); return c; },
+      append(...items) { this.children.push(...items); },
+      setAttribute() {},
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    };
+    return el;
+  };
+  const elements = {
+    chatContainer: makeEl("div"),
+    workingChatName: makeEl("span"),
+    chatScroll: makeEl("div"),
+    artifactPane: makeEl("aside"),
+    artifactTitle: makeEl("strong"),
+    artifactFrame: makeEl("iframe"),
+    artifactCode: makeEl("pre"),
+  };
+  const olderArtifact = { id: "art-old", title: "Older Chart", code: "<div>Older Chart</div>" };
+  const newerArtifact = { id: "art-new", title: "Newer Table", code: "<div>Newer Table</div>" };
+  const ctx = {
+    activeRequest: null,
+    defaultState: { activeArtifact: newerArtifact },
+    state: {
+      activeThreadId: "t-1",
+      artifacts: { "art-old": olderArtifact, "art-new": newerArtifact },
+      activeArtifact: newerArtifact,
+      threads: [{
+        id: "t-1",
+        title: "Artifacts",
+        messages: [
+          { role: "user", content: "Make chart" },
+          { role: "assistant", content: "First artifact", hasArtifact: true, artifactId: "art-old", artifact: olderArtifact },
+          { role: "user", content: "Make table" },
+          { role: "assistant", content: "Second artifact", hasArtifact: true, artifactId: "art-new", artifact: newerArtifact },
+        ],
+      }],
+    },
+    highlightCodeBlocks: () => {},
+    document: {
+      createElement: makeEl,
+      getElementById: (id) => elements[id] || null,
+    },
+  };
+  vm.runInNewContext(formatMatch + "\n" + artifactFnsMatch + "\n" + renderMatch, ctx);
+  ctx.renderChat();
+
+  const pills = [];
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (node.className === "artifact-pill") pills.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(elements.chatContainer);
+
+  assert.equal(pills.length, 2, "expected two artifact pills in chat");
+  assert.equal(pills[0].dataset.artifactId, "art-old");
+  assert.match(pills[0].textContent, /Older Chart/);
+  assert.equal(pills[1].dataset.artifactId, "art-new");
+  assert.match(pills[1].textContent, /Newer Table/);
+
+  pills[0].listeners.click[0]();
+  assert.equal(elements.artifactTitle.textContent, "Older Chart");
+  assert.equal(elements.artifactFrame.srcdoc, "<div>Older Chart</div>");
+  assert.equal(elements.artifactCode.textContent, "<div>Older Chart</div>");
+  assert.equal(ctx.state.activeArtifact.id, "art-old");
+});
+
+test("account switch and sign-out clear previous-account memory, timers, attachments, and ignore stale async replies", async () => {
+  const accountSnippet = html.match(/let accountSessionEpoch = 0;[\s\S]*?console\.warn\('ULTRON cloud archive restore failed:', error\.message\);\n  \}\n\}/)?.[0];
+  const signOutSnippet = html.match(/document\.getElementById\('googleSignOutBtn'\)\.addEventListener\('click', async \(\) => \{[\s\S]*?showGoogleLogin\('You have signed out\.'\);\n\}\);/)?.[0];
+  assert.ok(accountSnippet && signOutSnippet, "expected account runtime and sign-out snippets in index.html");
+
+  const signOutListeners = [];
+  let resolveStaleMemory = null;
+  let memoryMode = "stale-slow";
+  let conversationPutCount = 0;
+  let attachmentPreviewRendered = 0;
+  let clearedTimers = 0;
+  let activeTimerId = 0;
+  const timers = new Map();
+  const store = new Map();
+  const abortController = new AbortController();
+
+  const ctx = {
+    URL,
+    structuredClone,
+    console,
+    crypto: { randomUUID: () => "uuid-1" },
+    setTimeout: (fn) => {
+      const id = ++activeTimerId;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      if (id && timers.delete(id)) clearedTimers++;
+    },
+    location: { protocol: "https:", hostname: "sharonmathew023-blip.github.io", origin: "https://sharonmathew023-blip.github.io", hash: "" },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+    sessionStorage: { removeItem: () => {} },
+    document: {
+      getElementById: (id) => {
+        if (id === "googleSignOutBtn") {
+          return { addEventListener: (_, fn) => signOutListeners.push(fn) };
+        }
+        return { style: {}, textContent: "" };
+      },
+    },
+    STORAGE_KEY: "openclaude_worker_v3",
+    THREAD_DB_VERSION: 1,
+    activeStorageKey: "openclaude_worker_v3:a@example.com",
+    activeAccountEmail: "a@example.com",
+    activeThreadDbName: "openclaude-thread-store:a%40example.com",
+    threadDatabase: { close: () => {} },
+    threadStorageReady: false,
+    threadSaveTimer: null,
+    threadWriteQueue: Promise.resolve(),
+    googleCredential: "tok-a",
+    googleAccountEmail: "a@example.com",
+    googleAccountName: "Alice",
+    connectedAppsAvailable: true,
+    activeRequest: abortController,
+    lastReplyModel: "gemini-test",
+    selectedAttachments: [{ name: "secret.txt", kind: "text", content: "private-a" }],
+    defaultState: { workerUrl: "https://openclaude-api.sharonmathew023.workers.dev/chat/completions", systemPrompt: "You are ULTRON.", threads: [] },
+    state: { workerUrl: "https://openclaude-api.sharonmathew023.workers.dev/chat/completions", systemPrompt: "You are ULTRON.", threads: [{ id: "t-a", title: "A", messages: [] }] },
+    getAccountStorageKey: () => (ctx.googleAccountEmail ? "openclaude_worker_v3:" + encodeURIComponent(ctx.googleAccountEmail.trim().toLowerCase()) : null),
+    getThreadDatabaseName: () => (ctx.googleAccountEmail ? "openclaude-thread-store:" + encodeURIComponent(ctx.googleAccountEmail.trim().toLowerCase()) : ""),
+    getGoogleCredential: () => ctx.googleCredential,
+    normalizeWorkerUrl: (v) => v,
+    readStoredState: () => structuredClone(ctx.defaultState),
+    initializeThreadStorage: async () => {},
+    flushThreadSave: () => {},
+    renderSidebar: () => {},
+    renderChat: () => {},
+    renderAttachmentPreview: () => { attachmentPreviewRendered++; },
+    showToast: () => {},
+    showGoogleLogin: () => {},
+    window: { google: { accounts: { id: { disableAutoSelect: () => {} } } } },
+    fetch: async (url, init = {}) => {
+      if (String(url).endsWith("/memory") && (!init.method || init.method === "GET")) {
+        if (memoryMode === "stale-slow") {
+          return await new Promise((resolve) => { resolveStaleMemory = resolve; });
+        }
+        if (memoryMode === "fail-b") {
+          return new Response(JSON.stringify({ error: { message: "down" } }), { status: 503 });
+        }
+      }
+      if (String(url).endsWith("/conversations") && init.method === "PUT") {
+        conversationPutCount++;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  };
+
+  vm.runInNewContext(
+    accountSnippet + "\n" + signOutSnippet + "\nthis.__stateProbe = () => ({ userMemoryFacts, memoryLoadedForAccount, accountSessionEpoch });",
+    ctx
+  );
+
+  // Schedule a pending cloud archive sync and start an in-flight memory load for Account A.
+  ctx.scheduleCloudArchiveSync();
+  assert.equal(timers.size, 1);
+  const pendingLoadA = ctx.loadCloudMemory();
+
+  // Switch to Account B where GET /memory fails.
+  memoryMode = "fail-b";
+  ctx.googleAccountEmail = "b@example.com";
+  ctx.googleCredential = "tok-b";
+  await ctx.activateAccountWorkspace();
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Resolve Account A's stale memory response AFTER Account B became active.
+  resolveStaleMemory(new Response(JSON.stringify({ memory: { facts: [{ text: "Alice secret preference" }] } }), { status: 200 }));
+  await pendingLoadA;
+
+  assert.equal(abortController.signal.aborted, true, "previous account activeRequest must be aborted on account switch");
+  assert.equal(ctx.selectedAttachments.length, 0, "selected attachments must clear on account switch");
+  assert.ok(attachmentPreviewRendered >= 1);
+  assert.ok(clearedTimers >= 1, "pending archive sync timer must be cancelled on account switch");
+  assert.equal(conversationPutCount, 0, "cancelled previous-account archive timer must not fire");
+  assert.deepEqual([...ctx.__stateProbe().userMemoryFacts], [], "failed memory fetch for Account B must stay empty and ignore stale Account A response");
+  assert.equal(ctx.__stateProbe().memoryLoadedForAccount, "");
+
+  // Sign out cleanly clears transient state and cancels timers too.
+  ctx.scheduleCloudArchiveSync();
+  ctx.selectedAttachments.push({ name: "b.txt", kind: "text", content: "b" });
+  await signOutListeners[0]();
+  assert.equal(ctx.selectedAttachments.length, 0);
+  assert.equal(ctx.activeAccountEmail, "");
+  assert.equal(timers.size, 0);
 });
