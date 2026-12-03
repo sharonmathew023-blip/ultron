@@ -37,7 +37,7 @@ test("identity composes with server-owned modes and survives Groq backup convers
 test("professional artifacts and sensitive conversations are explicitly protected from forced snark", () => {
   assert.match(ULTRON_IDENTITY_PROMPT, /professional writing/i);
   assert.match(ULTRON_IDENTITY_PROMPT, /Do not force jokes into sensitive conversations/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /never cruelty/i);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Do not force profanity, slang, jokes, or roasting/i);
 });
 
 import fs from "node:fs";
@@ -55,4 +55,20 @@ test("ULTRON matches the user's language and script", () => {
   assert.match(ULTRON_IDENTITY_PROMPT, /same language and script as the user's latest message/i);
   assert.match(ULTRON_IDENTITY_PROMPT, /Manglish.*Latin letters/i);
   assert.match(ULTRON_IDENTITY_PROMPT, /Hindi gets Hindi/i);
+});
+
+\ntest("ULTRON adapts language, script, and tone without treating profanity as a refusal trigger", () => {
+  assert.match(ULTRON_IDENTITY_PROMPT, /ADAPTIVE LANGUAGE AND TONE/);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Match the user's tone and intensity/);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Do not censor ordinary profanity/i);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Malayalam script, Manglish in Latin letters/i);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Do not force profanity, slang, jokes, or roasting/i);
+});
+
+test("Unhinged toggle injects its server-owned personality prompt", () => {
+  const input = { ultron_personality: "unhinged", messages: [{ role: "user", content: "Roast me" }] };
+  applyUltronIdentity(input);
+  const systemText = input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\\n");
+  assert.match(systemText, /UNHINGED PERSONALITY MODE/);
+  assert.match(systemText, /Malayalam swear words, Manglish profanity/);
 });
