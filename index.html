@@ -2578,8 +2578,10 @@ function initSidebarContextGestures() {
     e.preventDefault();
     e.stopPropagation();
     const alreadyOpened = activeSidebarGesture && activeSidebarGesture.triggered;
-    cancelGesture();
+    // Keep a triggered gesture alive until its matching pointerup/pointercancel.
+    // The document-level finisher owns release cleanup even if native contextmenu fires.
     if (alreadyOpened) return;
+    cancelGesture();
     pendingLongPressMenuRelease = false;
     suppressThreadClickUntil = Date.now() + 400;
     suppressMenuOutsideDismissUntil = Date.now() + 400;
