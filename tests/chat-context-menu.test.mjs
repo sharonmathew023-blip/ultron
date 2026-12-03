@@ -491,11 +491,18 @@ test("mobile long-press opens menu at 500ms, prevents accidental open/tap, and c
   menu.children[0].click();
   assert.equal(ctx.state.threads[0].pinned || false, false, "finger lift must not trigger menu item");
 
-  // Release pointer and click on the row/document must not open t-1 or dismiss menu
-  firstRow.dispatchEvent({ type: "pointerup", pointerId: 3, pointerType: "touch", clientX: 50, clientY: 110 });
+  // Release may be retargeted to the newly opened menu. It must end the gesture,
+  // suppress only the synthetic release click, and allow the next intentional action.
+  menu.dispatchEvent({ type: "pointerup", pointerId: 3, pointerType: "touch", clientX: 50, clientY: 110 });
+  menu.children[0].click();
+  assert.equal(ctx.state.threads[0].pinned || false, false, "release click must not activate a menu action");
   firstRow.dispatchEvent({ type: "click", bubbles: true });
   assert.equal(ctx.state.activeThreadId, "t-2", "long-press release must not switch active chat");
   assert.equal(menu.hidden, false, "long-press release must not dismiss newly opened menu");
+
+  await advanceTime(0);
+  menu.children[0].click();
+  assert.equal(ctx.state.threads[0].pinned, true, "the next intentional menu tap must work normally");
 
   // Native contextmenu firing after long-press must preventDefault and not break menu
   const nativeCtxEvt = { type: "contextmenu", bubbles: true, clientX: 50, clientY: 110 };
