@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import vm from "node:vm";
 import assert from "node:assert/strict";
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
@@ -62,5 +63,102 @@ assert.match(wrangler, /FALLBACK_MODELS = "gemini-3\.6-flash,gemini-flash-lite-l
 assert.match(worker, /const DEFAULT_MODEL = "gemini-3\.5-flash"/);
 assert.match(worker, /const DEFAULT_FALLBACKS = "gemini-3\.6-flash,gemini-flash-lite-latest"/);
 assert.match(worker, /add\(env\.FALLBACK_MODEL\)[\s\S]*FALLBACK_MODELS[^\n]*split\(\",\"\)/);
+
+// Verify Worker URL HTTPS & trusted-origin enforcement and safe artifact title rendering.
+const indexHtml = read("../index.html");
+const workerUrlHelperMatch = indexHtml.match(/const TRUSTED_WORKER_ORIGINS = [\s\S]*?function normalizeWorkerUrl\(value\) \{[\s\S]*?return url\.toString\(\);\n\}/);
+assert.ok(workerUrlHelperMatch, "expected normalizeWorkerUrl helper in index.html");
+const hostedCtx = { URL, location: { protocol: "https:", hostname: "sharonmathew023-blip.github.io", origin: "https://sharonmathew023-blip.github.io" } };
+vm.runInNewContext(workerUrlHelperMatch[0], hostedCtx);
+assert.equal(hostedCtx.normalizeWorkerUrl("https://openclaude-api.sharonmathew023.workers.dev"), "https://openclaude-api.sharonmathew023.workers.dev/chat/completions");
+assert.equal(hostedCtx.normalizeWorkerUrl("https://openclaude-api.sharonmathew023.workers.dev/?x=1#y"), "https://openclaude-api.sharonmathew023.workers.dev/chat/completions");
+assert.throws(() => hostedCtx.normalizeWorkerUrl("http://openclaude-api.sharonmathew023.workers.dev"), /HTTPS/);
+assert.throws(() => hostedCtx.normalizeWorkerUrl("https://evil.example/chat/completions"), /not trusted/);
+assert.throws(() => hostedCtx.normalizeWorkerUrl("http://127.0.0.1:8787"), /HTTPS/);
+assert.throws(() => hostedCtx.normalizeWorkerUrl("https://user:pass@openclaude-api.sharonmathew023.workers.dev"), /credentials/);
+
+const localCtx = { URL, location: { protocol: "http:", hostname: "localhost", origin: "http://localhost:8000" } };
+vm.runInNewContext(workerUrlHelperMatch[0], localCtx);
+assert.equal(localCtx.normalizeWorkerUrl("http://localhost:8787"), "http://localhost:8787/chat/completions");
+assert.throws(() => localCtx.normalizeWorkerUrl("http://198.51.100.10:8787"), /HTTPS/);
+
+const workerUrlDeclIdx = indexHtml.indexOf("const TRUSTED_WORKER_ORIGINS");
+const readStoredStateIdx = indexHtml.indexOf("function readStoredState()");
+assert.ok(workerUrlDeclIdx > -1 && readStoredStateIdx > -1 && workerUrlDeclIdx < readStoredStateIdx, "TRUSTED_WORKER_ORIGINS and normalizeWorkerUrl must be declared before readStoredState()");
+
+const stateReloadSnippetMatch = indexHtml.match(/const TRUSTED_WORKER_ORIGINS = [\s\S]*?const THREAD_DB_VERSION = 1;/)?.[0];
+const sanitizeMatch = indexHtml.match(/function sanitizeArtifactRecord\(raw[\s\S]*?function openArtifactPane\(targetArtifact\) \{[\s\S]*?\n\}/)?.[0];
+const readStoredMatch = indexHtml.match(/function readStoredState\(\) \{[\s\S]*?return structuredClone\(defaultState\);\n\}\n\}/)?.[0];
+assert.ok(stateReloadSnippetMatch && sanitizeMatch && readStoredMatch, "expected state initialization and readStoredState snippets in index.html");
+
+const backingStore = new Map();
+const makeReloadContext = () => {
+  const ctx = {
+    URL,
+    structuredClone,
+    console,
+    location: { protocol: "https:", hostname: "sharonmathew023-blip.github.io", origin: "https://sharonmathew023-blip.github.io", hash: "" },
+    localStorage: {
+      getItem: (k) => (backingStore.has(k) ? backingStore.get(k) : null),
+      setItem: (k, v) => backingStore.set(k, String(v)),
+      removeItem: (k) => backingStore.delete(k),
+    },
+    activeStorageKey: "openclaude_worker_v3:user@example.com",
+  };
+  vm.runInNewContext(stateReloadSnippetMatch + "\n" + sanitizeMatch + "\n" + readStoredMatch + "\nthis.defaultWorkerUrl = defaultState.workerUrl;", ctx);
+  return ctx;
+};
+
+const customTrustedUrl = "https://openclaude-api.sharonmathew023.workers.dev/v2/chat/completions";
+const ctx1 = makeReloadContext();
+ctx1.localStorage.setItem(ctx1.activeStorageKey, JSON.stringify({ workerUrl: customTrustedUrl }));
+const reloadedValid = makeReloadContext().readStoredState();
+assert.equal(reloadedValid.workerUrl, customTrustedUrl, "valid saved custom Worker URL must survive reload");
+
+const ctx2 = makeReloadContext();
+ctx2.localStorage.setItem(ctx2.activeStorageKey, JSON.stringify({ workerUrl: "https://evil.example/chat/completions" }));
+const reloadedUntrusted = makeReloadContext().readStoredState();
+assert.equal(reloadedUntrusted.workerUrl, ctx2.defaultWorkerUrl, "untrusted saved Worker URL must be rejected on reload");
+
+assert.match(indexHtml, /try \{ safeWorkerUrl = normalizeWorkerUrl\(saved\.workerUrl\); \} catch \(_\) \{\}/, "stored workerUrl is re-validated on restore");
+assert.match(indexHtml, /validatedWorkerUrl = normalizeWorkerUrl\(rawWorkerUrl\)/, "settings save validates workerUrl");
+assert.doesNotMatch(indexHtml, /onclick="openArtifactPane\(\)">[^<]*\$\{state\.activeArtifact\.title\}/, "artifact title must never be interpolated into innerHTML");
+assert.match(indexHtml, /artifactBtn\.textContent = '⧉ Open Interactive Artifact: ' \+ artifactTitle/, "artifact pill sets title via textContent");
+
+const composioHelperMatch = indexHtml.match(/const COMPOSIO_REDIRECT_ORIGINS = [\s\S]*?async function connectGithub\(\) \{[\s\S]*?button\.disabled = false; \}\n\}/)?.[0];
+assert.ok(composioHelperMatch, "expected Composio redirect validation helper and connectGithub in index.html");
+for (const badRedirect of [
+  "http://connect.composio.dev/link/ln_1",
+  "javascript:alert(1)",
+  "https://user:pass@connect.composio.dev/link/ln_1",
+  "https://connect.composio.dev:8443/link/ln_1",
+  "https://evil.example/oauth",
+  "https://connect.composio.dev.evil.example/link/ln_1",
+]) {
+  let navigated = false;
+  const statusEl = { textContent: "" };
+  const btnEl = { disabled: false };
+  const ctx = {
+    URL,
+    window: {
+      location: {
+        _href: "https://sharonmathew023-blip.github.io/ultron/",
+        set href(v) { navigated = true; this._href = v; },
+        get href() { return this._href; },
+      },
+    },
+    state: { composioSessionId: "sess-1" },
+    saveState: () => {},
+    composioRequest: async () => ({ connected: false, redirectUrl: badRedirect }),
+    document: {
+      getElementById: (id) => (id === "connectorStatus" ? statusEl : id === "connectGithubBtn" ? btnEl : null),
+    },
+  };
+  vm.runInNewContext(composioHelperMatch, ctx);
+  await ctx.connectGithub();
+  assert.equal(navigated, false, "unsafe redirect URL must not trigger navigation: " + badRedirect);
+  assert.match(statusEl.textContent, /^Connector error:/);
+  assert.equal(btnEl.disabled, false);
+}
 
 console.log("security self-check: browser secret boundary, owner authorization, Wrangler secret hygiene, and model fallback order passed");

@@ -22,7 +22,7 @@ shrink("BACKOFF_MAX_MS", 100);
 shrink("MIN_ATTEMPT_MS", 50);
 shrink("TOTAL_BUDGET_MS", 5000);
 source += `
-export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent };
+export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent, normalizeComposioRedirectUrl };
 export function __reset() { memCooldowns.clear(); kvCooldownCache = { at: 0, map: {} }; }
 export function __resetJwks() { googleJwksCache = null; googleJwksExpiresAt = 0; googleJwksFetchedAt = 0; googleJwksInflight = null; }
 `;
@@ -741,4 +741,170 @@ test("Google Search grounding metadata is emitted as clickable source citations"
   assert.match(output, /A grounded answer\./);
   assert.match(output, /\[Example Report\]\(https:\/\/example\.com\/report\)/);
   assert.doesNotMatch(output, /Ignored HTTP source/);
+});
+
+test("CORS preflight allows PUT for cloud sync and exposes ULTRON headers", async () => {
+  const req = new Request("https://openclaude-api.sharonmathew023.workers.dev/memory", {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://sharonmathew023-blip.github.io",
+      "Access-Control-Request-Method": "PUT",
+      "Access-Control-Request-Headers": "authorization,content-type",
+    },
+  });
+  const res = await W.default.fetch(req, {}, {});
+  assert.equal(res.status, 204);
+  const methods = (res.headers.get("Access-Control-Allow-Methods") || "").split(",").map((s) => s.trim());
+  assert.ok(methods.includes("PUT"), `expected PUT in Access-Control-Allow-Methods, got ${methods.join(", ")}`);
+  const exposed = (res.headers.get("Access-Control-Expose-Headers") || "").split(",").map((s) => s.trim());
+  for (const header of ["Retry-After", "X-ULTRON-Model", "X-ULTRON-Fallback", "X-ULTRON-Route", "X-ULTRON-Image-Model", "X-ULTRON-Image-Action", "X-ULTRON-Image-Prompt"]) {
+    assert.ok(exposed.includes(header), `expected ${header} in Access-Control-Expose-Headers`);
+  }
+});
+
+test("busyError preserves 429 status and Retry-After when all models exhaust", async () => {
+  install({
+    "model-a": httpError(429, "quota", { headers: { "Retry-After": "42" } }),
+    "model-b": httpError(429, "quota", { headers: { "Retry-After": "42" } }),
+    "model-c": httpError(429, "quota", { headers: { "Retry-After": "42" } }),
+  });
+  const result = await run();
+  assert.ok(result.error);
+  assert.equal(result.error.status, 429);
+  assert.equal(result.error.retryAfter, "42");
+});
+
+async function authSetup({ sub = "user-1", email = "owner@example.com", onFetch } = {}) {
+  W.__resetJwks();
+  W.__reset();
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64({ alg: "RS256", kid: "k1" });
+  const body = b64({ iss: "https://accounts.google.com", aud: CLIENT_ID, sub, email, email_verified: true, iat: now, exp: now + 600 });
+  const sig = Buffer.from(await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, pair.privateKey, new TextEncoder().encode(head + "." + body))).toString("base64url");
+  const token = `${head}.${body}.${sig}`;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("openid-configuration")) return new Response(JSON.stringify({ jwks_uri: "https://www.googleapis.com/oauth2/v3/certs" }), { status: 200 });
+    if (u.includes("googleapis.com/oauth2")) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200, headers: { "Cache-Control": "public, max-age=3600" } });
+    if (onFetch) return onFetch(u, init);
+    throw new Error("unexpected fetch: " + u);
+  };
+  return { token };
+}
+
+test("Composio redirect validator allows only trusted HTTPS connect.composio.dev URLs", () => {
+  assert.equal(W.normalizeComposioRedirectUrl("https://connect.composio.dev/link/ln_abc"), "https://connect.composio.dev/link/ln_abc");
+  for (const unsafe of [
+    "",
+    "http://connect.composio.dev/link/ln_abc",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://user:pass@connect.composio.dev/link/ln_abc",
+    "https://connect.composio.dev:8443/link/ln_abc",
+    "https://evil.example/link/ln_abc",
+    "https://connect.composio.dev.evil.example/link/ln_abc",
+    "https://github.com/login/oauth/authorize",
+  ]) {
+    assert.equal(W.normalizeComposioRedirectUrl(unsafe), null, "should reject unsafe redirect: " + unsafe);
+  }
+});
+
+test("e2e: /composio/connect enforces redirect allowlist and blocks untrusted URLs", async () => {
+  let mockRedirectUrl = "https://connect.composio.dev/link/ln_valid";
+  const { token } = await authSetup({
+    email: "owner@example.com",
+    onFetch: async (url, init) => {
+      if (url === "https://connect.composio.dev/mcp") {
+        const rpc = JSON.parse(init.body);
+        if (rpc.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {} }), { status: 200, headers: { "Content-Type": "application/json", "MCP-Session-Id": "mcp-1" } });
+        if (rpc.method === "notifications/initialized") return new Response("", { status: 202 });
+        if (rpc.method === "tools/call" && rpc.params.name === "COMPOSIO_MANAGE_CONNECTIONS") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: { status: "initiated", redirect_url: mockRedirectUrl } } }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+      }
+      throw new Error("unexpected fetch: " + url);
+    },
+  });
+  const env = { GOOGLE_CLIENT_ID: CLIENT_ID, ULTRON_OWNER_EMAIL: "owner@example.com", COMPOSIO_API_KEY: "ck_test_1234567890" };
+  const connectReq = () => new Request("https://worker.test/composio/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ toolkit: "github" }),
+  });
+
+  const okRes = await W.default.fetch(connectReq(), env, { waitUntil() {} });
+  assert.equal(okRes.status, 200);
+  const okData = await okRes.json();
+  assert.equal(okData.redirectUrl, "https://connect.composio.dev/link/ln_valid");
+
+  for (const bad of ["https://evil.example/phish", "http://connect.composio.dev/link/x", "https://user:pass@connect.composio.dev/link/x", "javascript:alert(1)"]) {
+    mockRedirectUrl = bad;
+    const badRes = await W.default.fetch(connectReq(), env, { waitUntil() {} });
+    assert.equal(badRes.status, 502, "expected 502 for unsafe redirect " + bad);
+    const badData = await badRes.json();
+    assert.match(badData.error.message, /untrusted authorization URL/i);
+  }
+});
+
+test("sensitive routes use separate rate-limit namespaces without consuming chat quota", async () => {
+  const counts = new Map();
+  const makeLimiter = (cap) => ({
+    limit: async ({ key }) => {
+      const next = (counts.get(key) || 0) + 1;
+      counts.set(key, next);
+      return { success: next <= cap };
+    },
+  });
+  const kvStore = new Map();
+  const kv = {
+    get: async (k) => kvStore.get(k) || null,
+    put: async (k, v) => kvStore.set(k, JSON.parse(v)),
+  };
+  const { token } = await authSetup({
+    sub: "user-rl-1",
+    email: "owner@example.com",
+    onFetch: async () => new Response("<html><title>Docs</title><body>hi</body></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+  });
+  const env = {
+    GOOGLE_CLIENT_ID: CLIENT_ID,
+    GEMINI_API_KEY: FAKE_KEY,
+    ULTRON_OWNER_EMAIL: "owner@example.com",
+    COMPOSIO_API_KEY: "ck_test_1234567890",
+    BROWSE_ALLOWED_HOSTS: "docs.example.com",
+    ULTRON_STATE: kv,
+    ULTRON_USER_LIMITER: makeLimiter(1),
+    ULTRON_IP_LIMITER: makeLimiter(10),
+    DEFAULT_MODEL: "model-a",
+  };
+  const authHeaders = { Authorization: "Bearer " + token, "CF-Connecting-IP": "203.0.113.9" };
+
+  // Missing limiters in unit tests do not crash /memory, while /chat/completions still requires them.
+  const noLimiterRes = await W.default.fetch(new Request("https://worker.test/memory", { method: "GET", headers: authHeaders }), { ...env, ULTRON_USER_LIMITER: undefined, ULTRON_IP_LIMITER: undefined }, { waitUntil() {} });
+  assert.equal(noLimiterRes.status, 200);
+
+  // Sync endpoints enforce their own namespaces cleanly (1st succeeds, 2nd hits 429).
+  assert.equal((await W.default.fetch(new Request("https://worker.test/memory", { method: "PUT", headers: { ...authHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ facts: [{ text: "I prefer dark themes" }] }) }), env, { waitUntil() {} })).status, 200);
+  const memLimited = await W.default.fetch(new Request("https://worker.test/memory", { method: "PUT", headers: { ...authHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ facts: [{ text: "I prefer light themes" }] }) }), env, { waitUntil() {} });
+  assert.equal(memLimited.status, 429);
+  assert.equal(memLimited.headers.get("Retry-After"), "60");
+
+  assert.equal((await W.default.fetch(new Request("https://worker.test/conversations", { method: "GET", headers: authHeaders }), env, { waitUntil() {} })).status, 200);
+  assert.equal((await W.default.fetch(new Request("https://worker.test/conversations", { method: "GET", headers: authHeaders }), env, { waitUntil() {} })).status, 429);
+
+  assert.equal((await W.default.fetch(new Request("https://worker.test/account/access", { method: "GET", headers: authHeaders }), env, { waitUntil() {} })).status, 200);
+  assert.equal((await W.default.fetch(new Request("https://worker.test/account/access", { method: "GET", headers: authHeaders }), env, { waitUntil() {} })).status, 429);
+
+  assert.equal((await W.default.fetch(new Request("https://worker.test/browse", { method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ url: "https://docs.example.com/" }) }), env, { waitUntil() {} })).status, 200);
+  assert.equal((await W.default.fetch(new Request("https://worker.test/browse", { method: "POST", headers: { ...authHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ url: "https://docs.example.com/" }) }), env, { waitUntil() {} })).status, 429);
+
+  assert.equal((await W.default.fetch(new Request("https://worker.test/composio/status", { method: "GET", headers: authHeaders }), env, { waitUntil() {} })).status, 502); // MCP fetch stub hits dummy response/error after passing limiter
+  const compLimited = await W.default.fetch(new Request("https://worker.test/composio/status", { method: "GET", headers: authHeaders }), env, { waitUntil() {} });
+  assert.equal(compLimited.status, 429);
+
+  // Chat completion user quota key ("user-rl-1") was untouched by memory/conversations/browse/composio requests.
+  assert.equal(counts.get("user-rl-1"), undefined);
 });

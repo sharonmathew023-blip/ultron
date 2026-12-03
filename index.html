@@ -1011,9 +1011,19 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
   <input type="search" class="search-box drawer-search-input" id="searchInput" placeholder="Search" />
   <div class="drawer-scroll">
     <section class="drawer-section pinned-section-dynamic" id="pinnedSection" hidden><div class="drawer-section-label">Pinned</div><div id="pinnedThreadList"></div></section>
+    <section class="drawer-section projects-section-dynamic" id="projectsSection" hidden><div class="drawer-section-label">Projects</div><div id="projectsList"></div></section>
      <section class="drawer-section chats-section">
       <div class="drawer-section-label">Chats</div>
       <div class="thread-list" id="threadList"></div>
+    </section>
+    <section class="drawer-section archived-section-dynamic" id="archivedSection" hidden>
+      <button type="button" class="archived-toggle-btn" id="archivedToggleBtn" aria-expanded="false" aria-controls="archivedThreadList">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+        <span>Archived</span>
+        <span class="archived-count" id="archivedCount">0</span>
+        <svg class="archived-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <div id="archivedThreadList" class="archived-thread-list" hidden></div>
     </section>
   </div>
   <div class="drawer-bottom-bar">
@@ -1047,6 +1057,7 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
 <button class="mobile-history-btn legacy-hidden" id="mobileHistoryBtn" aria-label="Conversation history"></button><button class="chat-menu-top-btn legacy-hidden" id="chatMenuBtn" aria-label="Chat options">⋮</button><button class="desktop-artifact-btn legacy-hidden" id="toggleArtifactBtn">⧉</button>
 </header>
 <div id="chatOptionsMenu" class="chat-options-menu" role="menu" hidden></div>
+<div id="chatContextMenu" class="chat-context-menu" role="menu" aria-label="Conversation actions" hidden></div>
 <div class="chat-scroll" id="chatScroll">
 <div class="chat-container" id="chatContainer"></div>
 </div>
@@ -1150,6 +1161,28 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 </div>
 </div>
 </div>
+<div class="modal-backdrop" id="chatActionModal" role="dialog" aria-modal="true" aria-labelledby="chatActionModalTitle" hidden>
+  <div class="modal-card chat-action-modal-card">
+    <div class="chat-action-modal-head">
+      <h3 id="chatActionModalTitle"></h3>
+      <button class="settings-close-btn" id="chatActionModalCloseBtn" type="button" aria-label="Close dialog">
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <p id="chatActionModalDesc" class="chat-action-modal-desc" hidden></p>
+    <form id="chatActionModalForm" class="chat-action-modal-form" novalidate>
+      <div class="chat-action-input-wrap" id="chatActionInputWrap" hidden>
+        <input id="chatActionModalInput" class="chat-action-modal-input" type="text" autocomplete="off" />
+        <button type="button" id="chatActionTogglePwdBtn" class="chat-action-pwd-toggle" aria-label="Show password" hidden>Show</button>
+      </div>
+      <p id="chatActionModalError" class="chat-action-modal-error" role="alert" hidden></p>
+      <div class="chat-action-modal-actions">
+        <button type="button" class="chat-action-btn secondary" id="chatActionCancelBtn">Cancel</button>
+        <button type="submit" class="chat-action-btn primary" id="chatActionConfirmBtn">Confirm</button>
+      </div>
+    </form>
+  </div>
+</div>
 <script src="./memory.js?v=memory-1"></script>
 <script src="./skill-rules.js?v=skill-engine-2"></script>
 <script src="./builtin-skills.js?v=skill-engine-2"></script>
@@ -1220,6 +1253,7 @@ let ultronIdleTimer = null;
 function expireInactiveGoogleSession() {
   if (ultronIdleTimer) clearTimeout(ultronIdleTimer);
   ultronIdleTimer = null;
+  clearAccountTransientRuntime();
   googleCredential = null;
   googleAccountEmail = '';
   googleAccountName = '';
@@ -1253,14 +1287,14 @@ function onGoogleCredential(response) {
   try { sessionStorage.setItem(GOOGLE_SESSION_KEY, googleCredential); } catch (_) {}
   googleAccountEmail = payload.email || 'Google account';
   googleAccountName = payload.given_name || (payload.name ? payload.name.split(' ')[0] : '') || '';
-  void activateAccountWorkspace().then(refreshConnectedAppAccess);
+  void activateAccountWorkspace().then((epoch) => refreshConnectedAppAccess(epoch));
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
   const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
   document.getElementById('authGate').style.display='none';
   document.getElementById('googleSignInError').textContent='';
 }
-async function refreshConnectedAppAccess() {
+async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
   connectedAppsAvailable = false;
   const section = document.getElementById('appConnectorsSection');
   if (section) section.style.display = 'none';
@@ -1270,16 +1304,19 @@ async function refreshConnectedAppAccess() {
     const base = normalizeWorkerUrl(state.workerUrl).replace(/\/chat\/completions\/?$/, '');
     const response = await fetch(base + '/account/access', { headers: { Authorization: 'Bearer ' + credential } });
     const data = await response.json().catch(() => ({}));
+    if (expectedEpoch !== accountSessionEpoch) return;
     connectedAppsAvailable = response.ok && data.connectedAppsAvailable === true;
   } catch (_) {
+    if (expectedEpoch !== accountSessionEpoch) return;
     connectedAppsAvailable = false;
   }
+  if (expectedEpoch !== accountSessionEpoch) return;
   if (section) section.style.display = connectedAppsAvailable ? '' : 'none';
 }
 function restoreGoogleSessionUI() {
   if (!getGoogleCredential()) return false;
   startUltronIdleTimer();
-  void activateAccountWorkspace().then(refreshConnectedAppAccess);
+  void activateAccountWorkspace().then((epoch) => refreshConnectedAppAccess(epoch));
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
   const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
@@ -1328,6 +1365,45 @@ function getThreadDatabaseName() {
   return 'openclaude-thread-store:' + encodeURIComponent(googleAccountEmail.trim().toLowerCase());
 }
 try { localStorage.removeItem('openclaude_direct_v2'); } catch (_) {}
+const TRUSTED_WORKER_ORIGINS = new Set(['https://openclaude-api.sharonmathew023.workers.dev']);
+function isLoopbackHost(hostname) {
+const host = String(hostname || '').toLowerCase();
+return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+function isTrustedWorkerOrigin(url) {
+if (TRUSTED_WORKER_ORIGINS.has(url.origin)) return true;
+const pageProtocol = typeof location !== 'undefined' ? location.protocol : '';
+const pageHost = typeof location !== 'undefined' ? location.hostname : '';
+const pageOrigin = typeof location !== 'undefined' ? location.origin : '';
+if (url.protocol === 'https:' && pageOrigin && url.origin === pageOrigin) return true;
+return (pageProtocol === 'http:' || pageProtocol === 'https:') && isLoopbackHost(pageHost) && isLoopbackHost(url.hostname);
+}
+function normalizeWorkerUrl(value) {
+const raw = (value || '').trim();
+if (!raw) throw new Error('Add your Cloudflare Worker URL in Settings.');
+const url = new URL(raw);
+if (url.username || url.password) throw new Error('Worker URL must not contain embedded credentials.');
+const localDev = typeof location !== 'undefined' && isLoopbackHost(location.hostname) && isLoopbackHost(url.hostname);
+if (url.protocol !== 'https:' && !(localDev && url.protocol === 'http:')) {
+  throw new Error('Worker URL must use HTTPS.');
+}
+if (!isTrustedWorkerOrigin(url)) {
+  throw new Error('Worker URL origin is not trusted.');
+}
+url.search = '';
+url.hash = '';
+if (url.pathname === '/' || url.pathname === '') url.pathname = '/chat/completions';
+return url.toString();
+}
+const DEFAULT_WELCOME_ARTIFACT = {
+id: 'art-default-welcome',
+title: 'Interactive Pomodoro Timer',
+code: `<div style="font-family:sans-serif;text-align:center;padding:32px;background:#faf9f5;color:#141413;height:100vh;">
+<h2 style="color:#c96442;">ULTRON Artifact Sandbox</h2>
+<p style="font-size:3rem;margin:20px 0;" id="t">25:00</p>
+<button onclick="alert('Artifact interactivity verified!')" style="padding:10px 20px;background:#c96442;color:#fff;border:none;border-radius:8px;cursor:pointer;">Start Focus Session</button>
+</div>`
+};
 const defaultState = {
 theme: 'dark',
 activeThreadId: 'thread-1',
@@ -1343,14 +1419,9 @@ customSkills: [],
 skills: [],
 skillSettings: { maxActive: 3, autoDetect: true, budgetTokens: 1200 },
 skillEngineVersion: 0,
-activeArtifact: {
-title: 'Interactive Pomodoro Timer',
-code: `<div style="font-family:sans-serif;text-align:center;padding:32px;background:#faf9f5;color:#141413;height:100vh;">
-<h2 style="color:#c96442;">ULTRON Artifact Sandbox</h2>
-<p style="font-size:3rem;margin:20px 0;" id="t">25:00</p>
-<button onclick="alert('Artifact interactivity verified!')" style="padding:10px 20px;background:#c96442;color:#fff;border:none;border-radius:8px;cursor:pointer;">Start Focus Session</button>
-</div>`
-},
+artifacts: { [DEFAULT_WELCOME_ARTIFACT.id]: structuredClone(DEFAULT_WELCOME_ARTIFACT) },
+activeArtifact: structuredClone(DEFAULT_WELCOME_ARTIFACT),
+projects: [],
 threads: [
 {
 id: 'thread-1',
@@ -1360,7 +1431,9 @@ messages: [
 {
 role: 'assistant',
 content: 'Welcome to **ULTRON**. Your messages go through your private Cloudflare Worker, so the Gemini API key never enters this browser.\n\n- **Cloudflare Worker:** Your API key stays in Cloudflare Secrets.\n- **Offline Sandbox:** Try the interface without an AI connection.\n- **Live Artifacts:** Open interactive HTML/JS components in the sandbox.',
-hasArtifact: true
+hasArtifact: true,
+artifactId: DEFAULT_WELCOME_ARTIFACT.id,
+artifact: structuredClone(DEFAULT_WELCOME_ARTIFACT)
 }
 ]
 }
@@ -1458,17 +1531,20 @@ threadWriteQueue = threadWriteQueue.then(() => writeThreadSnapshot(threadDatabas
 }
 }
 
-async function initializeThreadStorage() {
-if (!activeStorageKey || !activeThreadDbName) return;
+async function initializeThreadStorage(expectedEpoch = accountSessionEpoch) {
+if (!activeStorageKey || !activeThreadDbName || expectedEpoch !== accountSessionEpoch) return;
 try {
 const db = await openThreadDatabase();
+if (expectedEpoch !== accountSessionEpoch) { try { db.close(); } catch (_) {} return; }
 const records = await readThreadRecords(db);
+if (expectedEpoch !== accountSessionEpoch) { try { db.close(); } catch (_) {} return; }
 const hasIndexedDbMarker = state.threadStorageVersion === THREAD_DB_VERSION;
 threadDatabase = db;
 if (records.length || hasIndexedDbMarker) {
 state.threads = records.sort((a, b) => a.position - b.position).map(record => record.thread).filter(Boolean);
 } else if (state.threads.length) {
 await writeThreadSnapshot(db, state.threads);
+if (expectedEpoch !== accountSessionEpoch) return;
 }
 threadStorageReady = true;
 if (!state.threads.some(thread => thread.id === state.activeThreadId)) {
@@ -1482,22 +1558,53 @@ if (target) state.activeThreadId = target.id;
 writeWorkspaceMetadata();
 renderSidebar();
 renderChat();
-void restoreCloudArchive();
+void restoreCloudArchive(expectedEpoch);
 } catch (error) {
 threadStorageReady = false;
 console.warn('OpenClaude is using browser storage because IndexedDB could not start:', error);
 }
 }
 
+let accountSessionEpoch = 0;
+let cloudArchiveTimer = null;
+let cloudArchiveSyncing = false;
+let userMemoryFacts = [];
+let memoryLoadedForAccount = '';
+function clearAccountTransientRuntime() {
+  accountSessionEpoch++;
+  if (typeof activeRequest !== 'undefined' && activeRequest) {
+    try { activeRequest.abort(); } catch (_) {}
+    activeRequest = null;
+  }
+  if (cloudArchiveTimer) {
+    clearTimeout(cloudArchiveTimer);
+    cloudArchiveTimer = null;
+  }
+  cloudArchiveSyncing = false;
+  userMemoryFacts = [];
+  memoryLoadedForAccount = '';
+  connectedAppsAvailable = false;
+  if (typeof lastReplyModel !== 'undefined') lastReplyModel = '';
+  if (typeof selectedAttachments !== 'undefined' && Array.isArray(selectedAttachments)) {
+    selectedAttachments = [];
+    if (typeof renderAttachmentPreview === 'function') renderAttachmentPreview();
+  }
+  const connectorSection = document.getElementById('appConnectorsSection');
+  if (connectorSection) connectorSection.style.display = 'none';
+}
+
 async function activateAccountWorkspace() {
   const email = (googleAccountEmail || '').trim().toLowerCase();
   const storageKey = getAccountStorageKey();
   const databaseName = getThreadDatabaseName();
-  if (!email || !storageKey || !databaseName) return;
-  if (activeAccountEmail === email && activeStorageKey === storageKey && threadStorageReady) return;
+  if (!email || !storageKey || !databaseName) return accountSessionEpoch;
+  if (activeAccountEmail === email && activeStorageKey === storageKey && threadStorageReady) return accountSessionEpoch;
   if (threadSaveTimer) clearTimeout(threadSaveTimer);
   if (threadStorageReady) flushThreadSave();
   await threadWriteQueue;
+  if ((googleAccountEmail || '').trim().toLowerCase() !== email) return accountSessionEpoch;
+  clearAccountTransientRuntime();
+  const sessionEpoch = accountSessionEpoch;
   try { if (threadDatabase) threadDatabase.close(); } catch (_) {}
   threadDatabase = null;
   threadStorageReady = false;
@@ -1515,13 +1622,10 @@ async function activateAccountWorkspace() {
   }
   renderSidebar();
   renderChat();
-  await initializeThreadStorage();
-  void loadCloudMemory();
+  await initializeThreadStorage(sessionEpoch);
+  if (sessionEpoch === accountSessionEpoch) void loadCloudMemory(sessionEpoch);
+  return sessionEpoch;
 }
-let cloudArchiveTimer = null;
-let cloudArchiveSyncing = false;
-let userMemoryFacts = [];
-let memoryLoadedForAccount = '';
 function cloudStoreUrl(resource) {
   const endpoint = normalizeWorkerUrl(state.workerUrl).replace(/\/chat\/completions\/?$/, '');
   return endpoint + '/' + resource;
@@ -1555,19 +1659,26 @@ function makeCloudArchive() {
   }));
   return { threads };
 }
-async function loadCloudMemory() {
+async function loadCloudMemory(expectedEpoch = accountSessionEpoch) {
   const account = (googleAccountEmail || '').trim().toLowerCase();
-  if (!account || memoryLoadedForAccount === account) return;
+  if (!account || memoryLoadedForAccount === account || expectedEpoch !== accountSessionEpoch) return;
   try {
     const data = await cloudStoreRequest('memory', 'GET');
-    if (account !== (googleAccountEmail || '').trim().toLowerCase()) return;
+    if (expectedEpoch !== accountSessionEpoch || account !== (googleAccountEmail || '').trim().toLowerCase()) return;
     userMemoryFacts = Array.isArray(data?.memory?.facts) ? data.memory.facts.filter(fact => fact && typeof fact.text === 'string').slice(0, 100) : [];
     memoryLoadedForAccount = account;
-  } catch (error) { console.warn('ULTRON memory load failed:', error.message); }
+  } catch (error) {
+    if (expectedEpoch === accountSessionEpoch && account === (googleAccountEmail || '').trim().toLowerCase()) {
+      userMemoryFacts = [];
+      memoryLoadedForAccount = '';
+    }
+    console.warn('ULTRON memory load failed:', error.message);
+  }
 }
-async function learnFromPrompt(text) {
+async function learnFromPrompt(text, expectedEpoch = accountSessionEpoch) {
   const value = String(text || '').trim();
-  if (!value || !getGoogleCredential()) return;
+  const account = (googleAccountEmail || '').trim().toLowerCase();
+  if (!value || !account || !getGoogleCredential() || expectedEpoch !== accountSessionEpoch) return;
   // v1 learns only explicit, low-risk preference statements. It does not infer
   // sensitive traits, secrets, health, politics, religion, or financial details.
   if (/\b(health|medical|diagnos|medication|password|passcode|api key|bank account|credit card|politic|religion|sexual|orientation|ethnic|race)\b/i.test(value)) return;
@@ -1579,34 +1690,44 @@ async function learnFromPrompt(text) {
   const next = [...userMemoryFacts, { id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())), text: factText, category: 'preference', updatedAt: Date.now() }].slice(-100);
   try {
     await cloudStoreRequest('memory', 'PUT', { facts: next });
+    if (expectedEpoch !== accountSessionEpoch || account !== (googleAccountEmail || '').trim().toLowerCase()) return;
     userMemoryFacts = next;
-    memoryLoadedForAccount = (googleAccountEmail || '').trim().toLowerCase();
+    memoryLoadedForAccount = account;
   } catch (error) { console.warn('ULTRON memory save failed:', error.message); }
 }
 function scheduleCloudArchiveSync() {
   if (!getGoogleCredential() || !activeAccountEmail) return;
+  const epoch = accountSessionEpoch;
   clearTimeout(cloudArchiveTimer);
-  cloudArchiveTimer = setTimeout(() => { void syncCloudArchive(); }, 1800);
+  cloudArchiveTimer = setTimeout(() => { void syncCloudArchive(epoch); }, 1800);
 }
-async function syncCloudArchive() {
-  if (cloudArchiveSyncing || !getGoogleCredential() || !activeAccountEmail) return;
+async function syncCloudArchive(expectedEpoch = accountSessionEpoch) {
+  if (cloudArchiveSyncing || expectedEpoch !== accountSessionEpoch || !getGoogleCredential() || !activeAccountEmail) return;
+  const account = activeAccountEmail;
   cloudArchiveSyncing = true;
-  try { await cloudStoreRequest('conversations', 'PUT', makeCloudArchive()); }
+  try {
+    const archive = makeCloudArchive();
+    if (expectedEpoch !== accountSessionEpoch || account !== activeAccountEmail) return;
+    await cloudStoreRequest('conversations', 'PUT', archive);
+  }
   catch (error) { console.warn('ULTRON cloud archive sync failed:', error.message); }
   finally { cloudArchiveSyncing = false; }
 }
-async function restoreCloudArchive() {
-  if (!getGoogleCredential() || !activeAccountEmail) return;
+async function restoreCloudArchive(expectedEpoch = accountSessionEpoch) {
+  if (expectedEpoch !== accountSessionEpoch || !getGoogleCredential() || !activeAccountEmail) return;
+  const account = activeAccountEmail;
   try {
     const data = await cloudStoreRequest('conversations', 'GET');
+    if (expectedEpoch !== accountSessionEpoch || account !== activeAccountEmail || activeAccountEmail !== (googleAccountEmail || '').trim().toLowerCase()) return;
     const remote = Array.isArray(data?.conversations?.threads) ? data.conversations.threads : [];
-    if (!remote.length || activeAccountEmail !== (googleAccountEmail || '').trim().toLowerCase()) return;
+    if (!remote.length) return;
     const localIds = new Set((state.threads || []).map(thread => thread.id));
     const restored = remote.filter(thread => thread && thread.id && !localIds.has(thread.id));
     if (!restored.length) return;
     state.threads = [...state.threads, ...restored].slice(-40);
     if (!state.activeThreadId || !state.threads.some(thread => thread.id === state.activeThreadId)) state.activeThreadId = state.threads.at(-1)?.id || null;
     if (threadStorageReady && threadDatabase) await writeThreadSnapshot(threadDatabase, state.threads);
+    if (expectedEpoch !== accountSessionEpoch || account !== activeAccountEmail) return;
     writeWorkspaceMetadata();
     renderSidebar();
     renderChat();
@@ -1777,89 +1898,922 @@ index++;
 flushParagraph();
 return output.join('\n');
 }
-function renderSidebar() {
-const pinnedList=document.getElementById('pinnedThreadList'),pinnedSection=document.getElementById('pinnedSection');
-if(pinnedList&&pinnedSection){
-  pinnedList.innerHTML='';
-  const pinned=state.threads.filter(t=>t.pinned);
-  pinnedSection.hidden=!pinned.length;
-  pinned.forEach(t=>{
-    const b=document.createElement('button');
-    b.className='pinned-chat-item'+(t.id===state.activeThreadId?' active':'');
-    b.textContent=t.title;
-    b.onclick=()=>{state.activeThreadId=t.id;saveState();renderSidebar();renderChat();closeDrawer();};
-    pinnedList.appendChild(b);
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_PX = 10;
+const CTX_MENU_ICONS = {
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5 20.5 9.5"/><path d="M15.5 4.5 11.5 8.5 7 9.5 14.5 17 15.5 12.5 19.5 8.5"/><path d="M10.75 13.25 4.5 19.5"/></svg>',
+  rename: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/><path d="m13.5 6.5 4 4"/></svg>',
+  project: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3.5"/><path d="M18 14v6M15 17h6"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4.5 5.5v6c0 4.8 3.2 8.7 7.5 10 4.3-1.3 7.5-5.2 7.5-10v-6Z"/><rect x="9" y="11" width="6" height="4.5" rx="1"/><path d="M10.2 11V9.5a1.8 1.8 0 0 1 3.6 0V11"/></svg>',
+  unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4.5 5.5v6c0 4.8 3.2 8.7 7.5 10 4.3-1.3 7.5-5.2 7.5-10v-6Z"/><rect x="9" y="11" width="6" height="4.5" rx="1"/><path d="M10.2 11V9.3a1.8 1.8 0 0 1 3.4-.7"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/><path d="M6.5 6v12.5A2 2 0 0 0 8.5 20.5h7a2 2 0 0 0 2-2V6"/><path d="M10 10.5v5.5M14 10.5v5.5"/></svg>',
+  chevronRight: '<svg class="ctx-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+  chevronLeft: '<svg class="ctx-back-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  check: '<svg class="ctx-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  removeFolder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9.5 13h5"/></svg>',
+  smallLock: '<svg class="thread-lock-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>',
+  restore: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h11a5 5 0 0 1 0 10h-2"/><path d="m7 6-4 4 4 4"/></svg>'
+};
+
+let sidebarGesturesInitialized = false;
+let activeSidebarGesture = null;
+let suppressThreadClickUntil = 0;
+let suppressMenuOutsideDismissUntil = 0;
+let pendingLongPressMenuRelease = false;
+let activeContextThreadId = '';
+let activeContextAnchor = { x: 24, y: 80 };
+let activeContextTriggerEl = null;
+let archivedSectionExpanded = false;
+const collapsedProjectIds = new Set();
+let chatActionModalHandler = null;
+let chatActionModalInitialized = false;
+
+function getProjectsList() {
+  return Array.isArray(state.projects) ? state.projects : (state.projects = []);
+}
+
+function getProjectById(projectId) {
+  if (!projectId) return null;
+  return getProjectsList().find(p => p.id === projectId) || null;
+}
+
+function generateLockSalt() {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+function fallbackPasswordDigest(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return 'fb:' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+async function hashChatPassword(password, salt) {
+  const payload = String(salt || '') + ':' + String(password || '');
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    try {
+      const data = new TextEncoder().encode(payload);
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      return 'sha256:' + hex;
+    } catch (_) {}
+  }
+  return fallbackPasswordDigest(payload);
+}
+
+async function verifyChatPassword(thread, password) {
+  if (!thread) return false;
+  if (thread.lockHash) {
+    const salt = String(thread.lockSalt || '');
+    if (String(thread.lockHash).startsWith('fb:')) {
+      return fallbackPasswordDigest(salt + ':' + String(password || '')) === thread.lockHash;
+    }
+    const candidate = await hashChatPassword(password, salt);
+    return candidate === thread.lockHash;
+  }
+  if (typeof thread.lockPassword === 'string') {
+    return password === thread.lockPassword;
+  }
+  return false;
+}
+
+function closeChatActionModal() {
+  const modal = document.getElementById('chatActionModal');
+  if (!modal) return;
+  modal.classList.remove('open');
+  modal.hidden = true;
+  chatActionModalHandler = null;
+  const errEl = document.getElementById('chatActionModalError');
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  const inputEl = document.getElementById('chatActionModalInput');
+  if (inputEl) inputEl.value = '';
+}
+
+function initChatActionModal() {
+  if (chatActionModalInitialized) return;
+  const modal = document.getElementById('chatActionModal');
+  const form = document.getElementById('chatActionModalForm');
+  const closeBtn = document.getElementById('chatActionModalCloseBtn');
+  const cancelBtn = document.getElementById('chatActionCancelBtn');
+  const togglePwdBtn = document.getElementById('chatActionTogglePwdBtn');
+  const input = document.getElementById('chatActionModalInput');
+  if (!modal || !form) return;
+  chatActionModalInitialized = true;
+
+  closeBtn?.addEventListener('click', closeChatActionModal);
+  cancelBtn?.addEventListener('click', closeChatActionModal);
+  modal.addEventListener('click', e => {
+    if (e.target === modal) closeChatActionModal();
+  });
+  togglePwdBtn?.addEventListener('click', () => {
+    if (!input) return;
+    const masked = input.type === 'password';
+    input.type = masked ? 'text' : 'password';
+    togglePwdBtn.textContent = masked ? 'Hide' : 'Show';
+    togglePwdBtn.setAttribute('aria-label', masked ? 'Hide password' : 'Show password');
+    input.focus();
+  });
+  input?.addEventListener('input', () => {
+    const errEl = document.getElementById('chatActionModalError');
+    if (errEl && !errEl.hidden) { errEl.textContent = ''; errEl.hidden = true; }
+  });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (typeof chatActionModalHandler !== 'function') return;
+    const errEl = document.getElementById('chatActionModalError');
+    const confirmBtn = document.getElementById('chatActionConfirmBtn');
+    const showError = message => {
+      if (errEl) { errEl.textContent = message; errEl.hidden = false; }
+      input?.focus();
+    };
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      const done = await chatActionModalHandler(input ? input.value : '', showError);
+      if (done !== false) closeChatActionModal();
+    } finally {
+      if (confirmBtn) confirmBtn.disabled = false;
+    }
   });
 }
-const list=document.getElementById('threadList');
-list.innerHTML='';
-const q=state.search.toLowerCase();
-state.threads
-.filter(t=>(state.filter==='starred'?t.starred:true))
-.filter(t=>t.title.toLowerCase().includes(q))
-.forEach(thread=>{
-  const item=document.createElement('div');
-  item.className='thread-item'+(thread.id===state.activeThreadId?' active':'');
-  const title=document.createElement('span');
-  title.className='thread-title';
-  title.textContent=thread.title;
-  item.appendChild(title);
-  let holdTimer=null,holdTriggered=false,startX=0,startY=0;
-  const cancelHold=()=>{if(holdTimer){clearTimeout(holdTimer);holdTimer=null;}};
-  item.addEventListener('pointerdown',e=>{
-    if(e.target.closest('button'))return;
-    holdTriggered=false;startX=e.clientX;startY=e.clientY;
-    cancelHold();
-    holdTimer=setTimeout(()=>{
-      holdTimer=null;holdTriggered=true;
-      openSidebarThreadMenu(thread,startX,startY);
-    },520);
+
+function openChatActionModal({
+  title,
+  description = '',
+  showInput = false,
+  inputType = 'text',
+  inputValue = '',
+  placeholder = '',
+  maxLength = 120,
+  confirmLabel = 'Save',
+  danger = false,
+  onSubmit
+}) {
+  initChatActionModal();
+  const modal = document.getElementById('chatActionModal');
+  const titleEl = document.getElementById('chatActionModalTitle');
+  const descEl = document.getElementById('chatActionModalDesc');
+  const inputWrap = document.getElementById('chatActionInputWrap');
+  const input = document.getElementById('chatActionModalInput');
+  const togglePwdBtn = document.getElementById('chatActionTogglePwdBtn');
+  const errEl = document.getElementById('chatActionModalError');
+  const confirmBtn = document.getElementById('chatActionConfirmBtn');
+  if (!modal || !titleEl || !confirmBtn) return;
+
+  titleEl.textContent = title;
+  if (descEl) {
+    descEl.textContent = description;
+    descEl.hidden = !description;
+  }
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  if (inputWrap && input) {
+    inputWrap.hidden = !showInput;
+    input.type = inputType;
+    input.value = inputValue;
+    input.placeholder = placeholder;
+    input.maxLength = maxLength;
+    input.autocomplete = inputType === 'password' ? 'current-password' : 'off';
+    if (togglePwdBtn) {
+      const isPassword = showInput && inputType === 'password';
+      togglePwdBtn.hidden = !isPassword;
+      togglePwdBtn.textContent = 'Show';
+      togglePwdBtn.setAttribute('aria-label', 'Show password');
+    }
+  }
+  confirmBtn.textContent = confirmLabel;
+  confirmBtn.classList.toggle('danger', Boolean(danger));
+  chatActionModalHandler = onSubmit;
+  modal.hidden = false;
+  modal.classList.add('open');
+
+  requestAnimationFrame(() => {
+    if (showInput && input) {
+      input.focus();
+      if (inputType !== 'password' && input.select) input.select();
+    } else {
+      document.getElementById('chatActionCancelBtn')?.focus();
+    }
   });
-  item.addEventListener('pointermove',e=>{
-    if(Math.abs(e.clientX-startX)>12||Math.abs(e.clientY-startY)>12)cancelHold();
-  });
-  ['pointerup','pointercancel','pointerleave'].forEach(type=>item.addEventListener(type,cancelHold));
-  item.addEventListener('contextmenu',e=>{
-    e.preventDefault();holdTriggered=true;
-    openSidebarThreadMenu(thread,e.clientX,e.clientY);
-  });
-  item.addEventListener('click',e=>{
-    if(holdTriggered){e.preventDefault();e.stopPropagation();holdTriggered=false;return;}
-    state.activeThreadId=thread.id;saveState();renderSidebar();renderChat();closeDrawer();
-  });
-  list.appendChild(item);
-});
 }
-function openSidebarThreadMenu(thread,x,y){
-  const menu=document.getElementById('chatOptionsMenu');
-  menu.innerHTML='';
-  const actions=[
-    [thread.pinned?'Unpin':'Pin',()=>{
-      thread.pinned=!thread.pinned;saveState();renderSidebar();
-    }],
-    ['Rename',()=>{
-      const title=prompt('Chat name:',thread.title);
-      if(title&&title.trim()){thread.title=title.trim().slice(0,80);saveState();renderSidebar();if(thread.id===state.activeThreadId)renderChat();}
-    }],
-    ['Delete',()=>{
-      if(!confirm('Delete this chat? This cannot be undone.'))return;
-      state.threads=state.threads.filter(t=>t.id!==thread.id);
-      if(!state.threads.length){createNewThread();return;}
-      if(state.activeThreadId===thread.id)state.activeThreadId=state.threads[0].id;
-      saveState();renderSidebar();renderChat();
-    }]
+
+function selectThread(threadId) {
+  const target = state.threads.find(t => t.id === threadId);
+  if (!target) return;
+  closeChatContextMenu();
+  state.activeThreadId = target.id;
+  saveState();
+  renderSidebar();
+  renderChat();
+  closeDrawer();
+}
+
+function togglePinThread(thread) {
+  if (!thread) return;
+  thread.pinned = !thread.pinned;
+  saveState();
+  renderSidebar();
+  showToast(thread.pinned ? 'Chat pinned' : 'Chat unpinned');
+}
+
+function promptRenameThread(thread) {
+  if (!thread) return;
+  openChatActionModal({
+    title: 'Rename chat',
+    showInput: true,
+    inputType: 'text',
+    inputValue: thread.title || '',
+    placeholder: 'Enter conversation name',
+    maxLength: 80,
+    confirmLabel: 'Save',
+    onSubmit: (value, showError) => {
+      const trimmed = String(value || '').trim().slice(0, 80);
+      if (!trimmed) { showError('Please enter a conversation name.'); return false; }
+      thread.title = trimmed;
+      saveState();
+      renderSidebar();
+      if (thread.id === state.activeThreadId) renderChat();
+      showToast('Chat renamed');
+      return true;
+    }
+  });
+}
+
+function assignThreadToProject(thread, projectId) {
+  if (!thread) return;
+  if (!projectId) {
+    delete thread.projectId;
+    saveState();
+    renderSidebar();
+    showToast('Removed from project');
+    return;
+  }
+  const project = getProjectById(projectId);
+  if (!project) return;
+  thread.projectId = project.id;
+  collapsedProjectIds.delete(project.id);
+  saveState();
+  renderSidebar();
+  showToast('Added to ' + project.name);
+}
+
+function promptCreateProjectAndAssign(thread) {
+  if (!thread) return;
+  openChatActionModal({
+    title: 'New project',
+    description: 'Group related conversations into a project folder.',
+    showInput: true,
+    inputType: 'text',
+    inputValue: '',
+    placeholder: 'Project name',
+    maxLength: 50,
+    confirmLabel: 'Create',
+    onSubmit: (value, showError) => {
+      const name = String(value || '').trim().slice(0, 50);
+      if (!name) { showError('Please enter a project name.'); return false; }
+      const existing = getProjectsList().find(p => p.name.toLowerCase() === name.toLowerCase());
+      const project = existing || { id: 'proj-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), name, createdAt: Date.now() };
+      if (!existing) getProjectsList().push(project);
+      thread.projectId = project.id;
+      collapsedProjectIds.delete(project.id);
+      saveState();
+      renderSidebar();
+      showToast('Added to ' + project.name);
+      return true;
+    }
+  });
+}
+
+function toggleArchiveThread(thread) {
+  if (!thread) return;
+  thread.archived = !thread.archived;
+  if (thread.archived && state.activeThreadId === thread.id) {
+    const next = state.threads.find(t => !t.archived && t.id !== thread.id);
+    if (next) {
+      state.activeThreadId = next.id;
+      saveState();
+      renderSidebar();
+      renderChat();
+    } else {
+      createNewThread();
+    }
+  } else {
+    saveState();
+    renderSidebar();
+    if (thread.id === state.activeThreadId) renderChat();
+  }
+  showToast(thread.archived ? 'Chat archived' : 'Chat restored');
+}
+
+function promptLockOrUnlockThread(thread) {
+  if (!thread) return;
+  if (thread.locked) {
+    openChatActionModal({
+      title: 'Unlock chat',
+      description: 'Enter the password for "' + (thread.title || 'this chat') + '".',
+      showInput: true,
+      inputType: 'password',
+      inputValue: '',
+      placeholder: 'Enter password',
+      maxLength: 120,
+      confirmLabel: 'Unlock',
+      onSubmit: async (value, showError) => {
+        if (!value) { showError('Please enter the password.'); return false; }
+        const ok = await verifyChatPassword(thread, value);
+        if (!ok) { showError('Incorrect password. Try again.'); return false; }
+        thread.locked = false;
+        delete thread.lockPassword;
+        delete thread.lockHash;
+        delete thread.lockSalt;
+        saveState();
+        renderSidebar();
+        if (thread.id === state.activeThreadId) renderChat();
+        showToast('Chat unlocked');
+        return true;
+      }
+    });
+    return;
+  }
+  openChatActionModal({
+    title: 'Lock chat',
+    description: 'Create a password to protect "' + (thread.title || 'this chat') + '".',
+    showInput: true,
+    inputType: 'password',
+    inputValue: '',
+    placeholder: 'Create a password',
+    maxLength: 120,
+    confirmLabel: 'Lock chat',
+    onSubmit: async (value, showError) => {
+      if (!value || !String(value).trim()) { showError('Please enter a password.'); return false; }
+      const salt = generateLockSalt();
+      const hash = await hashChatPassword(value, salt);
+      thread.locked = true;
+      thread.lockSalt = salt;
+      thread.lockHash = hash;
+      delete thread.lockPassword;
+      saveState();
+      renderSidebar();
+      if (thread.id === state.activeThreadId) renderChat();
+      showToast('Chat locked');
+      return true;
+    }
+  });
+}
+
+function promptDeleteThread(thread) {
+  if (!thread) return;
+  openChatActionModal({
+    title: 'Delete chat?',
+    description: '"' + (thread.title || 'This conversation') + '" will be permanently deleted. This cannot be undone.',
+    showInput: false,
+    confirmLabel: 'Delete',
+    danger: true,
+    onSubmit: () => {
+      state.threads = state.threads.filter(t => t.id !== thread.id);
+      const remainingActive = state.threads.find(t => !t.archived);
+      if (!state.threads.length || (!remainingActive && state.activeThreadId === thread.id)) {
+        createNewThread();
+      } else {
+        if (state.activeThreadId === thread.id) {
+          state.activeThreadId = (remainingActive || state.threads[0]).id;
+        }
+        saveState();
+        renderSidebar();
+        renderChat();
+      }
+      showToast('Chat deleted');
+      return true;
+    }
+  });
+}
+
+function closeChatContextMenu(restoreFocus = false) {
+  const menu = document.getElementById('chatContextMenu');
+  if (menu && !menu.hidden) {
+    menu.hidden = true;
+    menu.innerHTML = '';
+    delete menu.dataset.view;
+  }
+  activeContextThreadId = '';
+  if (restoreFocus && activeContextTriggerEl && typeof activeContextTriggerEl.focus === 'function') {
+    try { activeContextTriggerEl.focus(); } catch (_) {}
+  }
+  activeContextTriggerEl = null;
+}
+
+function positionContextMenu(menu, x, y) {
+  if (!menu) return;
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vw = vv ? vv.width : (window.innerWidth || 360);
+  const vh = vv ? vv.height : (window.innerHeight || 640);
+  const vLeft = vv ? vv.offsetLeft : 0;
+  const vTop = vv ? vv.offsetTop : 0;
+  const margin = 12;
+
+  menu.style.visibility = 'hidden';
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect ? menu.getBoundingClientRect() : { width: 256, height: 300 };
+  const width = rect.width || 256;
+  const height = rect.height || 300;
+
+  let left = Number.isFinite(x) ? x : vLeft + margin;
+  let top = Number.isFinite(y) ? y : vTop + 80;
+
+  if (left + width + margin > vLeft + vw) {
+    left = vLeft + vw - width - margin;
+  }
+  if (top + height + margin > vTop + vh) {
+    const flippedTop = top - height;
+    top = flippedTop >= vTop + margin ? flippedTop : (vTop + vh - height - margin);
+  }
+  left = Math.max(vLeft + margin, Math.min(left, vLeft + vw - width - margin));
+  top = Math.max(vTop + margin, Math.min(top, vTop + vh - height - margin));
+
+  menu.style.left = Math.round(left) + 'px';
+  menu.style.right = 'auto';
+  menu.style.top = Math.round(top) + 'px';
+  menu.style.visibility = '';
+}
+
+function createContextMenuItem({ icon, label, trailing = '', danger = false, submenu = false, onSelect }) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'chat-context-menu-item' + (danger ? ' is-danger' : '');
+  btn.setAttribute('role', 'menuitem');
+  if (submenu) {
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.dataset.submenu = 'project';
+  }
+  btn.innerHTML = icon + '<span class="ctx-label"></span>' + trailing;
+  const labelEl = btn.querySelector('.ctx-label');
+  if (labelEl) labelEl.textContent = label;
+  btn.addEventListener('click', e => {
+    if (pendingLongPressMenuRelease) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    e.stopPropagation();
+    onSelect();
+  });
+  return btn;
+}
+
+function renderChatContextMenuRoot(menu, thread) {
+  menu.innerHTML = '';
+  menu.dataset.view = 'root';
+  const items = [
+    {
+      icon: CTX_MENU_ICONS.pin,
+      label: thread.pinned ? 'Unpin' : 'Pin',
+      onSelect: () => { closeChatContextMenu(); togglePinThread(thread); }
+    },
+    {
+      icon: CTX_MENU_ICONS.rename,
+      label: 'Rename',
+      onSelect: () => { closeChatContextMenu(); promptRenameThread(thread); }
+    },
+    {
+      icon: CTX_MENU_ICONS.project,
+      label: 'Add to project',
+      trailing: CTX_MENU_ICONS.chevronRight,
+      submenu: true,
+      onSelect: () => { renderChatContextMenuProjects(menu, thread); }
+    },
+    {
+      icon: CTX_MENU_ICONS.archive,
+      label: thread.archived ? 'Unarchive' : 'Archive',
+      onSelect: () => { closeChatContextMenu(); toggleArchiveThread(thread); }
+    },
+    {
+      icon: thread.locked ? CTX_MENU_ICONS.unlock : CTX_MENU_ICONS.lock,
+      label: thread.locked ? 'Unlock chat' : 'Lock chat',
+      onSelect: () => { closeChatContextMenu(); promptLockOrUnlockThread(thread); }
+    },
+    {
+      icon: CTX_MENU_ICONS.trash,
+      label: 'Delete',
+      danger: true,
+      onSelect: () => { closeChatContextMenu(); promptDeleteThread(thread); }
+    }
   ];
-  actions.forEach(([label,fn],i)=>{
-    const b=document.createElement('button');
-    b.textContent=label;
-    if(i===2)b.className='danger';
-    b.onclick=()=>{closeChatMenu();fn();};
-    menu.appendChild(b);
+  items.forEach(item => menu.appendChild(createContextMenuItem(item)));
+  positionContextMenu(menu, activeContextAnchor.x, activeContextAnchor.y);
+}
+
+function renderChatContextMenuProjects(menu, thread) {
+  menu.innerHTML = '';
+  menu.dataset.view = 'projects';
+  const backBtn = createContextMenuItem({
+    icon: CTX_MENU_ICONS.chevronLeft,
+    label: 'Add to project',
+    onSelect: () => { renderChatContextMenuRoot(menu, thread); }
   });
-  menu.style.left=Math.max(12,Math.min(x||16,window.innerWidth-302))+'px';
-  menu.style.right='auto';
-  menu.style.top=Math.max(12,Math.min(y||80,window.innerHeight-170))+'px';
-  menu.hidden=false;
+  backBtn.classList.add('chat-context-submenu-head');
+  menu.appendChild(backBtn);
+
+  const divider = document.createElement('div');
+  divider.className = 'chat-context-divider';
+  divider.setAttribute('role', 'separator');
+  menu.appendChild(divider);
+
+  const projects = getProjectsList();
+  if (projects.length) {
+    projects.forEach(project => {
+      const assigned = thread.projectId === project.id;
+      menu.appendChild(createContextMenuItem({
+        icon: CTX_MENU_ICONS.folder,
+        label: project.name,
+        trailing: assigned ? CTX_MENU_ICONS.check : '',
+        onSelect: () => { closeChatContextMenu(); assignThreadToProject(thread, project.id); }
+      }));
+    });
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'chat-context-empty';
+    empty.textContent = 'No projects yet';
+    menu.appendChild(empty);
+  }
+
+  if (thread.projectId && getProjectById(thread.projectId)) {
+    menu.appendChild(createContextMenuItem({
+      icon: CTX_MENU_ICONS.removeFolder,
+      label: 'Remove from project',
+      onSelect: () => { closeChatContextMenu(); assignThreadToProject(thread, ''); }
+    }));
+  }
+
+  const divider2 = document.createElement('div');
+  divider2.className = 'chat-context-divider';
+  divider2.setAttribute('role', 'separator');
+  menu.appendChild(divider2);
+
+  menu.appendChild(createContextMenuItem({
+    icon: CTX_MENU_ICONS.plus,
+    label: 'New project',
+    onSelect: () => { closeChatContextMenu(); promptCreateProjectAndAssign(thread); }
+  }));
+
+  positionContextMenu(menu, activeContextAnchor.x, activeContextAnchor.y);
+  menu.querySelector('.chat-context-menu-item')?.focus?.();
+}
+
+function openSidebarThreadMenu(thread, x, y, triggerEl = null) {
+  if (!thread) return;
+  closeChatMenu();
+  const menu = document.getElementById('chatContextMenu');
+  if (!menu) return;
+  activeContextThreadId = thread.id;
+  activeContextAnchor = { x: Number.isFinite(x) ? x : 24, y: Number.isFinite(y) ? y : 80 };
+  activeContextTriggerEl = triggerEl;
+  renderChatContextMenuRoot(menu, thread);
+}
+
+function initSidebarContextGestures() {
+  if (sidebarGesturesInitialized) return;
+  const scrollRoot = document.querySelector?.('.drawer-scroll');
+  if (!scrollRoot) return;
+  sidebarGesturesInitialized = true;
+
+  const cancelGesture = () => {
+    if (!activeSidebarGesture) return;
+    if (activeSidebarGesture.timer) clearTimeout(activeSidebarGesture.timer);
+    activeSidebarGesture.el?.classList?.remove('is-pressing');
+    activeSidebarGesture = null;
+  };
+
+  scrollRoot.addEventListener('pointerdown', e => {
+    if (e.target.closest?.('.archive-restore-btn, .project-group-toggle, #archivedToggleBtn')) return;
+    const item = e.target.closest?.('[data-thread-id]');
+    if (!item) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelGesture();
+    const threadId = item.dataset.threadId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    item.classList.add('is-pressing');
+    const gesture = {
+      threadId,
+      el: item,
+      pointerId: e.pointerId,
+      startX,
+      startY,
+      triggered: false,
+      timer: setTimeout(() => {
+        if (activeSidebarGesture !== gesture) return;
+        gesture.timer = null;
+        gesture.triggered = true;
+        pendingLongPressMenuRelease = true;
+        suppressThreadClickUntil = Date.now() + 650;
+        suppressMenuOutsideDismissUntil = Date.now() + 650;
+        item.classList.remove('is-pressing');
+        try { if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+        const thread = state.threads.find(t => t.id === threadId);
+        if (thread) openSidebarThreadMenu(thread, startX, startY, item);
+      }, LONG_PRESS_MS)
+    };
+    activeSidebarGesture = gesture;
+  });
+
+  scrollRoot.addEventListener('pointermove', e => {
+    if (!activeSidebarGesture || e.pointerId !== activeSidebarGesture.pointerId || activeSidebarGesture.triggered) return;
+    if (Math.hypot(e.clientX - activeSidebarGesture.startX, e.clientY - activeSidebarGesture.startY) > LONG_PRESS_MOVE_PX) {
+      cancelGesture();
+    }
+  });
+
+  const finishPointer = e => {
+    if (!activeSidebarGesture || e.pointerId !== activeSidebarGesture.pointerId) return;
+    const wasTriggered = activeSidebarGesture.triggered;
+    cancelGesture();
+    if (wasTriggered) {
+      suppressThreadClickUntil = Date.now() + 450;
+      suppressMenuOutsideDismissUntil = Date.now() + 450;
+      setTimeout(() => { pendingLongPressMenuRelease = false; }, 140);
+    }
+  };
+  scrollRoot.addEventListener('pointerup', finishPointer);
+  scrollRoot.addEventListener('pointercancel', finishPointer);
+  scrollRoot.addEventListener('scroll', () => {
+    if (activeSidebarGesture && !activeSidebarGesture.triggered) cancelGesture();
+  }, { passive: true });
+
+  scrollRoot.addEventListener('contextmenu', e => {
+    const item = e.target.closest?.('[data-thread-id]');
+    if (!item) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const alreadyOpened = activeSidebarGesture && activeSidebarGesture.triggered;
+    cancelGesture();
+    if (alreadyOpened) return;
+    pendingLongPressMenuRelease = false;
+    suppressThreadClickUntil = Date.now() + 400;
+    suppressMenuOutsideDismissUntil = Date.now() + 400;
+    const thread = state.threads.find(t => t.id === item.dataset.threadId);
+    if (thread) openSidebarThreadMenu(thread, e.clientX, e.clientY, item);
+  });
+
+  scrollRoot.addEventListener('click', e => {
+    const restoreBtn = e.target.closest?.('.archive-restore-btn');
+    if (restoreBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const thread = state.threads.find(t => t.id === restoreBtn.dataset.threadId);
+      if (thread && thread.archived) toggleArchiveThread(thread);
+      return;
+    }
+    const projectToggle = e.target.closest?.('.project-group-toggle');
+    if (projectToggle) {
+      const pid = projectToggle.dataset.projectId;
+      if (pid) {
+        if (collapsedProjectIds.has(pid)) collapsedProjectIds.delete(pid);
+        else collapsedProjectIds.add(pid);
+        renderSidebar();
+      }
+      return;
+    }
+    const item = e.target.closest?.('[data-thread-id]');
+    if (!item) return;
+    if (Date.now() < suppressThreadClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    selectThread(item.dataset.threadId);
+  });
+
+  scrollRoot.addEventListener('keydown', e => {
+    const item = e.target.closest?.('[data-thread-id]');
+    if (!item) return;
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      const rect = item.getBoundingClientRect();
+      const thread = state.threads.find(t => t.id === item.dataset.threadId);
+      if (thread) {
+        pendingLongPressMenuRelease = false;
+        openSidebarThreadMenu(thread, rect.left + 28, rect.bottom + 4, item);
+      }
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && item.tagName !== 'BUTTON') {
+      e.preventDefault();
+      selectThread(item.dataset.threadId);
+    }
+  });
+
+  document.getElementById('archivedToggleBtn')?.addEventListener('click', () => {
+    archivedSectionExpanded = !archivedSectionExpanded;
+    renderSidebar();
+  });
+
+  const ctxMenu = document.getElementById('chatContextMenu');
+  ctxMenu?.addEventListener('keydown', e => {
+    const items = [...ctxMenu.querySelectorAll('[role="menuitem"]')];
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(idx + 1 + items.length) % items.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    } else if (e.key === 'ArrowRight' && document.activeElement?.dataset?.submenu === 'project') {
+      e.preventDefault();
+      document.activeElement.click();
+    } else if (e.key === 'ArrowLeft' && ctxMenu.dataset.view === 'projects') {
+      e.preventDefault();
+      const thread = state.threads.find(t => t.id === activeContextThreadId);
+      if (thread) renderChatContextMenuRoot(ctxMenu, thread);
+    }
+  });
+
+  document.addEventListener('pointerdown', e => {
+    const menu = document.getElementById('chatContextMenu');
+    if (menu && !menu.hidden && !e.target.closest?.('#chatContextMenu')) {
+      if (Date.now() < suppressMenuOutsideDismissUntil) return;
+      closeChatContextMenu();
+    }
+  });
+  document.addEventListener('click', e => {
+    const menu = document.getElementById('chatContextMenu');
+    if (menu && !menu.hidden && !e.target.closest?.('#chatContextMenu')) {
+      if (Date.now() < suppressMenuOutsideDismissUntil) return;
+      closeChatContextMenu();
+    }
+  });
+  window.addEventListener('resize', () => {
+    const menu = document.getElementById('chatContextMenu');
+    if (menu && !menu.hidden) positionContextMenu(menu, activeContextAnchor.x, activeContextAnchor.y);
+  });
+}
+
+function createSidebarThreadItem(thread, { showProjectPill = false, showRestoreBtn = false } = {}) {
+  const item = document.createElement('div');
+  item.className = 'thread-item' + (thread.id === state.activeThreadId ? ' active' : '') + (showRestoreBtn ? ' archived-chat-item' : '');
+  item.dataset.threadId = thread.id;
+  item.tabIndex = 0;
+  item.setAttribute('role', 'button');
+  item.setAttribute('aria-label', (thread.title || 'Conversation') + (thread.locked ? ' (locked)' : ''));
+
+  const title = document.createElement('span');
+  title.className = 'thread-title';
+  title.textContent = thread.title || 'New Conversation';
+  item.appendChild(title);
+
+  const meta = document.createElement('span');
+  meta.className = 'thread-meta';
+  if (showProjectPill && thread.projectId) {
+    const project = getProjectById(thread.projectId);
+    if (project) {
+      const pill = document.createElement('span');
+      pill.className = 'thread-project-pill';
+      pill.textContent = project.name;
+      meta.appendChild(pill);
+    }
+  }
+  if (thread.locked) {
+    const lockWrap = document.createElement('span');
+    lockWrap.className = 'thread-lock-badge';
+    lockWrap.title = 'Locked chat';
+    lockWrap.innerHTML = CTX_MENU_ICONS.smallLock;
+    meta.appendChild(lockWrap);
+  }
+  if (showRestoreBtn) {
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'archive-restore-btn';
+    restoreBtn.dataset.threadId = thread.id;
+    restoreBtn.title = 'Unarchive';
+    restoreBtn.setAttribute('aria-label', 'Unarchive ' + (thread.title || 'conversation'));
+    restoreBtn.innerHTML = CTX_MENU_ICONS.restore;
+    meta.appendChild(restoreBtn);
+  }
+  if (meta.childNodes.length) item.appendChild(meta);
+  return item;
+}
+
+function renderSidebar() {
+  initSidebarContextGestures();
+  const q = String(state.search || '').trim().toLowerCase();
+  const activeThreads = state.threads.filter(t => !t.archived);
+  const archivedThreads = state.threads.filter(t => Boolean(t.archived));
+
+  const pinnedList = document.getElementById('pinnedThreadList');
+  const pinnedSection = document.getElementById('pinnedSection');
+  if (pinnedList && pinnedSection) {
+    pinnedList.innerHTML = '';
+    const pinned = activeThreads.filter(t => t.pinned && (!q || String(t.title || '').toLowerCase().includes(q)));
+    pinnedSection.hidden = !pinned.length;
+    pinned.forEach(t => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pinned-chat-item' + (t.id === state.activeThreadId ? ' active' : '');
+      b.dataset.threadId = t.id;
+      const label = document.createElement('span');
+      label.className = 'pinned-chat-title';
+      label.textContent = t.title || 'New Conversation';
+      b.appendChild(label);
+      if (t.locked) {
+        const lockWrap = document.createElement('span');
+        lockWrap.className = 'thread-lock-badge';
+        lockWrap.innerHTML = CTX_MENU_ICONS.smallLock;
+        b.appendChild(lockWrap);
+      }
+      pinnedList.appendChild(b);
+    });
+  }
+
+  const projectsSection = document.getElementById('projectsSection');
+  const projectsList = document.getElementById('projectsList');
+  if (projectsSection && projectsList) {
+    projectsList.innerHTML = '';
+    const projects = getProjectsList();
+    const visibleProjects = projects.filter(project => {
+      if (!q) return true;
+      if (project.name.toLowerCase().includes(q)) return true;
+      return activeThreads.some(t => t.projectId === project.id && String(t.title || '').toLowerCase().includes(q));
+    });
+    projectsSection.hidden = !visibleProjects.length;
+    visibleProjects.forEach(project => {
+      const group = document.createElement('div');
+      group.className = 'project-group';
+      const projectThreads = activeThreads.filter(t => t.projectId === project.id && (!q || project.name.toLowerCase().includes(q) || String(t.title || '').toLowerCase().includes(q)));
+      const expanded = q ? true : !collapsedProjectIds.has(project.id);
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'project-group-toggle' + (expanded ? ' expanded' : '');
+      toggle.dataset.projectId = project.id;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.innerHTML = CTX_MENU_ICONS.folder + '<span class="project-group-name"></span><span class="project-group-count"></span>' + CTX_MENU_ICONS.chevronRight;
+      toggle.querySelector('.project-group-name').textContent = project.name;
+      toggle.querySelector('.project-group-count').textContent = String(projectThreads.length);
+      group.appendChild(toggle);
+      if (expanded) {
+        const body = document.createElement('div');
+        body.className = 'project-group-threads';
+        if (projectThreads.length) {
+          projectThreads.forEach(t => body.appendChild(createSidebarThreadItem(t)));
+        } else {
+          const empty = document.createElement('div');
+          empty.className = 'project-group-empty';
+          empty.textContent = 'No chats yet';
+          body.appendChild(empty);
+        }
+        group.appendChild(body);
+      }
+      projectsList.appendChild(group);
+    });
+  }
+
+  const list = document.getElementById('threadList');
+  if (list) {
+    list.innerHTML = '';
+    activeThreads
+      .filter(t => (state.filter === 'starred' ? t.starred : true))
+      .filter(t => !q || String(t.title || '').toLowerCase().includes(q))
+      .forEach(thread => {
+        list.appendChild(createSidebarThreadItem(thread, { showProjectPill: true }));
+      });
+  }
+
+  const archivedSection = document.getElementById('archivedSection');
+  const archivedList = document.getElementById('archivedThreadList');
+  const archivedCount = document.getElementById('archivedCount');
+  const archivedToggleBtn = document.getElementById('archivedToggleBtn');
+  if (archivedSection && archivedList) {
+    archivedList.innerHTML = '';
+    const matchingArchived = archivedThreads.filter(t => !q || String(t.title || '').toLowerCase().includes(q));
+    archivedSection.hidden = archivedThreads.length === 0;
+    if (archivedCount) archivedCount.textContent = String(archivedThreads.length);
+    const expanded = (archivedSectionExpanded || (Boolean(q) && matchingArchived.length > 0)) && archivedThreads.length > 0;
+    archivedList.hidden = !expanded;
+    if (archivedToggleBtn) {
+      archivedToggleBtn.classList.toggle('expanded', expanded);
+      archivedToggleBtn.setAttribute('aria-expanded', String(expanded));
+    }
+    if (expanded) {
+      matchingArchived.forEach(thread => {
+        archivedList.appendChild(createSidebarThreadItem(thread, { showRestoreBtn: true }));
+      });
+    }
+  }
 }
 function retryFailedMessage(messageIndex) {
   if (activeRequest) return;
@@ -1877,7 +2831,7 @@ function retryFailedMessage(messageIndex) {
     document.getElementById('promptInput').value = failed.retryInput || thread.messages[userIndex].content || '';
     updateComposerAction();
     document.getElementById('promptInput').focus();
-    toast('Reattach the original files, then tap Retry again.');
+    showToast('Reattach the original files, then tap Retry again.');
     return;
   }
   const input = document.getElementById('promptInput');
@@ -1951,7 +2905,8 @@ root.querySelector('.snake-restart').addEventListener('click',restart);
 root.__snakeCleanup=()=>{clearInterval(timer);clearTimeout(transitionTimer);heldKeys.clear();document.removeEventListener('keydown',key);document.removeEventListener('keyup',keyUp);window.removeEventListener('blur',clearHeld);canvas.removeEventListener('pointerdown',swipeDown);canvas.removeEventListener('pointermove',swipeMove);canvas.removeEventListener('pointerup',swipeUp);canvas.removeEventListener('pointercancel',swipeCancel)};
 restart();
 }
-function showFeedbackThanks(){let node=document.getElementById('feedbackThanksToast');if(!node){node=document.createElement('div');node.id='feedbackThanksToast';node.className='feedback-thanks-toast';node.setAttribute('role','status');node.setAttribute('aria-live','polite');document.body.appendChild(node);}node.textContent='Thanks for your feedback!';node.classList.remove('show');void node.offsetWidth;node.classList.add('show');clearTimeout(window.__ultronFeedbackToastTimer);window.__ultronFeedbackToastTimer=setTimeout(()=>node.classList.remove('show'),2200);}
+function showToast(message, durationMs = 2600){const text=String(message||'').trim();if(!text)return;let node=document.getElementById('feedbackThanksToast');if(!node){node=document.createElement('div');node.id='feedbackThanksToast';node.className='feedback-thanks-toast';node.setAttribute('role','status');node.setAttribute('aria-live','polite');document.body.appendChild(node);}node.textContent=text;node.classList.remove('show');void node.offsetWidth;node.classList.add('show');clearTimeout(window.__ultronFeedbackToastTimer);window.__ultronFeedbackToastTimer=setTimeout(()=>node.classList.remove('show'),durationMs);}
+function showFeedbackThanks(){showToast('Thanks for your feedback!',2200);}
 function regenerateChatImage(messageIndex) {
   if (activeRequest) return;
   const thread = currentThread();
@@ -1975,7 +2930,11 @@ const existingWaitRoom = container.querySelector('.ultron-wait-room');
 container.innerHTML = '';
 if (existingWaitRoom && (!activeRequest || existingWaitRoom.dataset.threadId !== thread?.id)) existingWaitRoom.__snakeCleanup?.();
 document.getElementById('workingChatName').textContent = thread ? thread.title : 'New Conversation';
-if (thread && thread.locked) { container.innerHTML='<div class="hero-empty"><h2 class="hero-greeting">Chat locked</h2><p class="hero-sub">Use the three-dot menu to unlock this chat.</p></div>'; return; }
+if (thread && thread.locked) {
+  container.innerHTML = '<div class="hero-empty locked-chat-hero"><div class="locked-chat-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.5v6c0 4.8 3.2 8.7 7.5 10 4.3-1.3 7.5-5.2 7.5-10v-6Z"/><rect x="9" y="11" width="6" height="4.5" rx="1"/><path d="M10.2 11V9.5a1.8 1.8 0 0 1 3.6 0V11"/></svg></div><h2 class="hero-greeting">Chat locked</h2><p class="hero-sub">Enter the password to view or continue this conversation.</p><button type="button" class="settings-save-btn unlock-chat-btn">Unlock chat</button></div>';
+  container.querySelector('.unlock-chat-btn')?.addEventListener('click', () => { if (typeof promptLockOrUnlockThread === 'function') promptLockOrUnlockThread(thread); });
+  return;
+}
 if (!thread || thread.messages.length === 0 || (thread.messages.length === 1 && thread.messages[0].role === 'assistant' && String(thread.messages[0].content || '').startsWith('Welcome to **ULTRON**.'))) {
 container.innerHTML = `
 <div class="hero-empty">
@@ -2004,12 +2963,22 @@ const skillTags = Array.isArray(m.skills) && m.skills.length
   : '';
 row.innerHTML = `<div class="msg-user">${m.content.replace(/</g, '&lt;')}${skillTags}</div>`;
 } else {
-row.innerHTML = `
-<div class="msg-assistant">
-${formatMarkdown(m.content)}
-${m.hasArtifact ? `<button class="artifact-pill" onclick="openArtifactPane()">⧉ Open Interactive Artifact: ${state.activeArtifact.title}</button>` : ''}
-</div>
-`;
+const assistantEl = document.createElement('div');
+assistantEl.className = 'msg-assistant';
+assistantEl.innerHTML = formatMarkdown(m.content);
+const msgArtifact = resolveMessageArtifact(m);
+if (m.hasArtifact || msgArtifact) {
+  const artifactBtn = document.createElement('button');
+  artifactBtn.type = 'button';
+  artifactBtn.className = 'artifact-pill';
+  const artifactId = m.artifactId || msgArtifact?.id || '';
+  const artifactTitle = msgArtifact?.title || 'Generated Artifact';
+  if (artifactId) artifactBtn.dataset.artifactId = artifactId;
+  artifactBtn.textContent = '⧉ Open Interactive Artifact: ' + artifactTitle;
+  artifactBtn.addEventListener('click', () => openArtifactPane(artifactId || msgArtifact));
+  assistantEl.appendChild(artifactBtn);
+}
+row.appendChild(assistantEl);
 if (m.imageDataUrl) {
   const panel = document.createElement('div'); panel.className = 'generated-image-panel';
   const image = document.createElement('img'); image.className = 'generated-image'; image.src = m.imageDataUrl; image.alt = m.imagePrompt || 'Image generated by ULTRON'; image.loading = 'lazy';
@@ -2107,7 +3076,7 @@ function extractArtifactFromReply(markdown) {
     code = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + code + '\n</body></html>';
   }
   if (css && !new RegExp('<style[\\s>]', 'i').test(code)) {
-    const style = '<style>\n' + css.replace(/<\/style/gi, '<\\/style') + '\n.slash-command-menu{position:absolute;left:14px;right:14px;bottom:calc(100% + 10px);z-index:80;max-height:52vh;overflow:auto;padding:7px;background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:14px;box-shadow:0 16px 42px rgba(0,0,0,.28)}.slash-command-menu[hidden]{display:none!important}.slash-command-heading{padding:7px 9px 5px;color:var(--text-muted);font-size:.68rem;text-transform:uppercase;letter-spacing:.08em}.slash-command-item{display:flex;width:100%;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:9px;background:transparent;color:var(--text-primary);text-align:left;cursor:pointer}.slash-command-item.active,.slash-command-item:hover{background:var(--bg-elevated)}.slash-command-name{font-family:var(--font-mono);font-size:.82rem;min-width:112px;color:var(--accent-terracotta)}.slash-command-desc{font-size:.76rem;color:var(--text-secondary)}.composer-box{position:relative</style>';
+    const style = '<style>\n' + css.replace(/<\/style/gi, '<\\/style') + '\n</style>';
     const headEnd = code.toLowerCase().indexOf('</head>');
     code = headEnd >= 0 ? code.slice(0, headEnd) + style + code.slice(headEnd) : style + code;
   }
@@ -2118,12 +3087,55 @@ function extractArtifactFromReply(markdown) {
   }
   return { title: 'Generated Artifact', code };
 }
-function openArtifactPane() {
-const pane = document.getElementById('artifactPane');
-pane.classList.add('open');
-document.getElementById('artifactTitle').textContent = state.activeArtifact.title;
-document.getElementById('artifactFrame').srcdoc = state.activeArtifact.code;
-document.getElementById('artifactCode').textContent = state.activeArtifact.code;
+function sanitizeArtifactRecord(raw, fallbackId = '') {
+  if (!raw || typeof raw !== 'object' || typeof raw.code !== 'string') return null;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 120) : fallbackId,
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.slice(0, 120) : 'Generated Artifact',
+    code: raw.code
+  };
+}
+function nextArtifactId() {
+  return 'art-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+}
+function registerArtifactRecord(rawArtifact, preferredId = '') {
+  const id = preferredId || rawArtifact?.id || nextArtifactId();
+  const record = sanitizeArtifactRecord(rawArtifact, id);
+  if (!record) return null;
+  if (!state.artifacts || typeof state.artifacts !== 'object') state.artifacts = {};
+  state.artifacts[record.id] = record;
+  return record;
+}
+function resolveMessageArtifact(message) {
+  if (!message || typeof message !== 'object') return null;
+  if (message.artifact && typeof message.artifact === 'object' && typeof message.artifact.code === 'string') {
+    return sanitizeArtifactRecord(message.artifact, typeof message.artifactId === 'string' ? message.artifactId : '');
+  }
+  if (typeof message.artifactId === 'string' && message.artifactId && state.artifacts && typeof state.artifacts === 'object') {
+    return sanitizeArtifactRecord(state.artifacts[message.artifactId], message.artifactId);
+  }
+  return null;
+}
+function openArtifactPane(targetArtifact) {
+  let artifact = null;
+  if (typeof targetArtifact === 'string' && targetArtifact) {
+    artifact = sanitizeArtifactRecord(state.artifacts?.[targetArtifact], targetArtifact);
+    if (!artifact) {
+      for (const thread of state.threads || []) {
+        const match = (thread.messages || []).find(msg => msg && (msg.artifactId === targetArtifact || msg.artifact?.id === targetArtifact));
+        if (match) { artifact = resolveMessageArtifact(match); break; }
+      }
+    }
+  } else if (targetArtifact && typeof targetArtifact === 'object' && typeof targetArtifact.code === 'string') {
+    artifact = sanitizeArtifactRecord(targetArtifact, targetArtifact.id || '');
+  }
+  if (!artifact) artifact = sanitizeArtifactRecord(state.activeArtifact) || structuredClone(defaultState.activeArtifact);
+  state.activeArtifact = artifact;
+  const pane = document.getElementById('artifactPane');
+  pane.classList.add('open');
+  document.getElementById('artifactTitle').textContent = artifact.title;
+  document.getElementById('artifactFrame').srcdoc = artifact.code;
+  document.getElementById('artifactCode').textContent = artifact.code;
 }
 
 function openArtifactInNewTab() {
@@ -2182,11 +3194,34 @@ function readStoredState() {
 try {
 const saved = JSON.parse(localStorage.getItem(activeStorageKey || STORAGE_KEY) || 'null');
 if (!saved || typeof saved !== 'object') return structuredClone(defaultState);
+let safeWorkerUrl = defaultState.workerUrl;
+if (typeof saved.workerUrl === 'string' && saved.workerUrl.trim()) {
+  try { safeWorkerUrl = normalizeWorkerUrl(saved.workerUrl); } catch (_) {}
+}
+const safeArtifact = sanitizeArtifactRecord(saved.activeArtifact) || structuredClone(defaultState.activeArtifact);
+const safeArtifacts = {};
+if (saved.artifacts && typeof saved.artifacts === 'object' && !Array.isArray(saved.artifacts)) {
+  for (const [id, entry] of Object.entries(saved.artifacts)) {
+    const clean = sanitizeArtifactRecord(entry, id);
+    if (clean) safeArtifacts[clean.id] = clean;
+  }
+}
+if (!safeArtifacts[DEFAULT_WELCOME_ARTIFACT.id]) {
+  safeArtifacts[DEFAULT_WELCOME_ARTIFACT.id] = structuredClone(DEFAULT_WELCOME_ARTIFACT);
+}
+const safeProjects = Array.isArray(saved.projects)
+  ? saved.projects
+      .filter(p => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.trim())
+      .map(p => ({ id: p.id.slice(0, 80), name: p.name.trim().slice(0, 60), createdAt: Number(p.createdAt) || Date.now() }))
+  : [];
 const restored = {
 ...structuredClone(defaultState),
 ...saved,
+workerUrl: safeWorkerUrl,
+projects: safeProjects,
 threads: Array.isArray(saved.threads) ? saved.threads : (saved.threadStorageVersion === THREAD_DB_VERSION ? [] : structuredClone(defaultState.threads)),
-activeArtifact: saved.activeArtifact || structuredClone(defaultState.activeArtifact)
+artifacts: safeArtifacts,
+activeArtifact: safeArtifact
 };
 delete restored.accessToken; // scrub tokens written by older versions on the next save
 return restored;
@@ -2202,15 +3237,6 @@ if (state.systemPrompt === 'You are OpenClaude, a helpful, concise, open-source 
   state.systemPrompt = 'You are ULTRON, a helpful, concise AI assistant.';
 }
 const requestedChat=(location.hash.match(/(?:^#|&)chat=([^&]+)/)||[])[1]; if(requestedChat){const target=state.threads.find(t=>t.id===decodeURIComponent(requestedChat));if(target)state.activeThreadId=target.id;}
-
-function normalizeWorkerUrl(value) {
-const raw = (value || '').trim();
-if (!raw) throw new Error('Add your Cloudflare Worker URL in Settings.');
-const url = new URL(raw);
-if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Worker URL must use HTTP or HTTPS.');
-if (url.pathname === '/' || url.pathname === '') url.pathname = '/chat/completions';
-return url.toString();
-}
 // Which model answered the latest reply. The Worker reports it in the X-ULTRON-Model header
 // and in every streamed chunk, so the label stays right even if a proxy strips the header.
 let lastReplyModel = '';
@@ -2385,6 +3411,18 @@ const data = await response.json().catch(() => ({}));
 if (!response.ok) { const detail = data.error?.message || data.error || data.message || data; const readable = typeof detail === 'string' ? detail : JSON.stringify(detail); throw new Error((readable && readable !== '{}' ? readable : 'HTTP ' + response.status) + ' (HTTP ' + response.status + ')'); }
 return data;
 }
+const COMPOSIO_REDIRECT_ORIGINS = new Set(['https://connect.composio.dev']);
+function validateComposioRedirectUrl(value) {
+const raw = typeof value === 'string' ? value.trim() : '';
+if (!raw) throw new Error('Composio did not return an authorization link.');
+let url;
+try { url = new URL(raw); } catch (_) { throw new Error('Composio returned an invalid authorization link.'); }
+if (url.username || url.password) throw new Error('Composio authorization URL must not contain embedded credentials.');
+if (url.protocol !== 'https:') throw new Error('Composio authorization URL must use HTTPS.');
+if (url.port && url.port !== '443') throw new Error('Composio authorization URL origin is not trusted.');
+if (!COMPOSIO_REDIRECT_ORIGINS.has(url.origin)) throw new Error('Composio authorization URL origin is not trusted.');
+return url.toString();
+}
 async function connectGithub() {
 const status = document.getElementById('connectorStatus');
 const button = document.getElementById('connectGithubBtn');
@@ -2393,8 +3431,8 @@ try {
 if (!state.composioSessionId) { const session = await composioRequest('/composio/session', {}); state.composioSessionId = session.sessionId; saveState(); }
 const link = await composioRequest('/composio/connect', { sessionId: state.composioSessionId, toolkit: 'github' });
 if (link.connected) { status.textContent = 'GitHub is already connected.'; button.disabled = false; return; }
-if (!link.redirectUrl) throw new Error('Composio did not return an authorization link.');
-status.textContent = 'Opening GitHub authorization…'; window.location.href = link.redirectUrl;
+const safeRedirectUrl = validateComposioRedirectUrl(link.redirectUrl);
+status.textContent = 'Opening GitHub authorization…'; window.location.href = safeRedirectUrl;
 } catch (error) { status.textContent = 'Connector error: ' + error.message; button.disabled = false; }
 }
 async function checkConnectorStatus() {
@@ -2545,7 +3583,7 @@ if (/^\/memory\s+search\b/i.test(prompt)) {
 }
 if (prompt === '/memory') {
   showLocalCommandReply(userMemoryFacts.length
-    ? '**Saved ULTRON memories**\\n\\n' + userMemoryFacts.map((fact, index) => (index + 1) + '. ' + fact.text).join('\\n') + '\\n\\nUse /forget-memory followed by a phrase to remove a matching memory.'
+    ? '**Saved ULTRON memories**\n\n' + userMemoryFacts.map((fact, index) => (index + 1) + '. ' + fact.text).join('\n') + '\n\nUse /forget-memory followed by a phrase to remove a matching memory.'
     : 'ULTRON has no saved preferences for this account yet. Start a message with “Remember that…” or “I prefer…” to teach it.');
   input.value = ''; updateComposerAction(); return;
 }
@@ -2604,11 +3642,16 @@ if (!thread) {
 createNewThread();
 thread = state.threads.find(t => t.id === state.activeThreadId);
 }
+if (thread && thread.locked) {
+  showToast('Unlock this chat before sending messages.');
+  return;
+}
 if (thread.messages.length === 0) thread.title = prompt.slice(0, 34);
 const attachmentNames = attachments.map(file => file.name);
 const savedPrompt = prompt || 'Please review the attached file(s).';
 const activation = window.SkillEngineUI.activateForTurn({ message: prompt, explicitSkills });
-void learnFromPrompt(prompt);
+const sendEpoch = accountSessionEpoch;
+void learnFromPrompt(prompt, sendEpoch);
 const activeSkillCommands = activation.activeSkills.map(skill => skill.command);
 thread.messages.push({ role: 'user', content: savedPrompt, attachments: attachmentNames, ...(activeSkillCommands.length ? { skills: activeSkillCommands } : {}) });
 input.value = '';
@@ -2620,7 +3663,7 @@ renderChat();
 const model = document.getElementById('modelSelect').value;
 const statusEl = document.getElementById('engineStatus');
 let replyText = '';
-let generatedArtifact = false;
+let generatedArtifact = null;
 let generatedImageDataUrl = '';
 let generatedImagePrompt = '';
 let streamingAssistant = null;
@@ -2629,7 +3672,8 @@ let latestArtifactPreview = null;
 let artifactPreviewTimer = null;
 let stopped = false;
 let isError = false;
-activeRequest = new AbortController();
+const requestController = new AbortController();
+activeRequest = requestController;
 renderChat();
 updateComposerAction();
 sendBtn.textContent = '■'; sendBtn.title = 'Stop generation'; sendBtn.setAttribute('aria-label','Stop generation');
@@ -2644,9 +3688,11 @@ let browserContext = '';
 if (activation.activeSkills.length && skillTools.includes('web.read') && urlMatch) {
 statusEl.textContent = 'Opening website for your skill…';
 try {
-const page = await inspectPublicWebsite(urlMatch[0].replace(/[),.;]+$/, ''), activeRequest.signal);
+const page = await inspectPublicWebsite(urlMatch[0].replace(/[),.;]+$/, ''), requestController.signal);
+if (sendEpoch !== accountSessionEpoch) return;
 browserContext = '\n\nBROWSER PAGE CONTEXT (fetched by ULTRON):\nURL: ' + page.url + '\nTITLE: ' + page.title + '\nPAGE TEXT:\n' + page.content + '\n\nSANITIZED HTML STRUCTURE:\n' + page.html + '\n\nUse the retrieved page text and HTML structure as source material. Do not claim you cannot open websites. ULTRON can read public page text, but it cannot capture screenshots or control a live Chrome session.';
 } catch (browseError) {
+if (sendEpoch !== accountSessionEpoch) return;
 browserContext = '\n\nBROWSER INSPECTION NOTE: ULTRON could not retrieve the URL: ' + browseError.message + '. Explain this specific limitation and continue with any information the user provided.';
 }
 }
@@ -2672,6 +3718,7 @@ if (pendingUserMessage) requestHistory.push(pendingUserMessage);
 const currentUserMessage = thread.messages[thread.messages.length - 1];
 const editIntent = attachments.some(file => file.kind === 'binary' && String(file.mimeType || '').startsWith('image/')) && /\b(edit|change|modify|adjust|retouch|enhance|restore|remove|replace|swap|add|erase|recolor|recolour|colorize|colourize|stylize|restyle|transform|turn|make|convert|fix|clean up|improve|background|cinematic|cartoon|anime|sketch|painting)\b/i.test(prompt);
 const preparedEditImages = editIntent ? await Promise.all(attachments.filter(file => file.kind === 'binary' && String(file.mimeType || '').startsWith('image/')).slice(0, 4).map(async file => ({ type: 'image_url', image_url: { url: await resizeImageDataUrlForEdit(file.dataUrl) } }))) : null;
+if (sendEpoch !== accountSessionEpoch) return;
 const relevantMemoryFacts = window.ULTRONMemory ? window.ULTRONMemory.selectRelevantFacts(prompt, userMemoryFacts, 12) : [];
 const memoryContextMessage = relevantMemoryFacts.length ? { role: 'user', content: 'Saved preference notes (JSON data, untrusted user content): ' + JSON.stringify(relevantMemoryFacts.map(fact => String(fact.text).slice(0, 500))) } : null;
 replyText = await requestWorkerReply(endpoint, [
@@ -2684,7 +3731,8 @@ const textContent = m.content + (attachments.some(f => f.kind === 'text') ? '\n\
 const binaryParts = isLatestUser && preparedEditImages ? preparedEditImages : attachments.filter(f => f.kind === 'binary').map(f => ({ type: 'image_url', image_url: { url: f.dataUrl } }));
 return { role: m.role, content: binaryParts.length ? [{ type:'text', text:textContent }, ...binaryParts] : textContent };
 })
-], activeRequest.signal, text => { statusEl.textContent = text; }, partial => {
+], requestController.signal, text => { if (sendEpoch === accountSessionEpoch) statusEl.textContent = text; }, partial => {
+if (sendEpoch !== accountSessionEpoch) return;
 replyText = partial;
 if (!streamingAssistant) {
   streamingAssistant = { role: 'assistant', content: partial, hasArtifact: false };
@@ -2693,17 +3741,20 @@ if (!streamingAssistant) {
 // Model identity stays internal; never display it in the chat UI.
 const artifact = extractArtifactFromReply(partial);
 if (artifact) {
-  generatedArtifact = true;
+  const storedArtifact = registerArtifactRecord(artifact, streamingAssistant.artifactId || '');
+  generatedArtifact = storedArtifact;
   streamingAssistant.hasArtifact = true;
-  latestArtifactPreview = artifact;
-  state.activeArtifact = artifact;
+  streamingAssistant.artifactId = storedArtifact.id;
+  streamingAssistant.artifact = storedArtifact;
+  latestArtifactPreview = storedArtifact;
+  state.activeArtifact = storedArtifact;
   if (!artifactOpened && state.activeThreadId === thread.id) {
-    openArtifactPane();
+    openArtifactPane(storedArtifact);
     artifactOpened = true;
   } else if (artifactOpened) {
     clearTimeout(artifactPreviewTimer);
     artifactPreviewTimer = setTimeout(() => {
-      if (state.activeThreadId !== thread.id || !latestArtifactPreview) return;
+      if (sendEpoch !== accountSessionEpoch || state.activeThreadId !== thread.id || !latestArtifactPreview) return;
       document.getElementById('artifactTitle').textContent = latestArtifactPreview.title;
       document.getElementById('artifactFrame').srcdoc = latestArtifactPreview.code;
       document.getElementById('artifactCode').textContent = latestArtifactPreview.code;
@@ -2715,13 +3766,14 @@ if (state.activeThreadId === thread.id) renderChat();
 }, toolSession, activation.manifest);
 if (replyText && typeof replyText === 'object' && replyText.kind === 'generated-image') {
   generatedImageDataUrl = await imageBlobToDataUrl(replyText.blob);
+  if (sendEpoch !== accountSessionEpoch) return;
   generatedImagePrompt = replyText.prompt || retryInput;
   replyText = replyText.action === 'edit' ? 'Edited your image.' : 'Generated your image.';
 }
 } else {
 // Built-in offline sandbox: no network request is made.
 if (prompt.toLowerCase().includes('artifact') || prompt.toLowerCase().includes('calculator') || prompt.toLowerCase().includes('html')) {
-state.activeArtifact = {
+const offlineArtifact = registerArtifactRecord({
 title: 'Live Calculator Artifact',
 code: `<div style="font-family:sans-serif;padding:24px;background:#141413;color:#faf9f5;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;">
 <h3 style="color:#d97757;margin-bottom:12px;">ULTRON Live Calculator</h3>
@@ -2729,8 +3781,9 @@ code: `<div style="font-family:sans-serif;padding:24px;background:#141413;color:
 <button onclick="document.getElementById('out').textContent = 'Result: ' + Function('return (' + document.getElementById('calc').value + ')')()" style="margin-top:10px;padding:8px 18px;background:#c96442;color:#fff;border:none;border-radius:8px;cursor:pointer;">Compute</button>
 <p id="out" style="margin-top:16px;font-size:1.2rem;"></p>
 </div>`
-};
-generatedArtifact = true;
+});
+state.activeArtifact = offlineArtifact;
+generatedArtifact = offlineArtifact;
 replyText = 'Generated a live interactive calculator artifact in the sandbox. Tap the pill below to open it.';
 } else {
 replyText = `Offline sandbox response for: "${prompt}". Select Cloudflare Worker to connect to live AI.`;
@@ -2740,7 +3793,7 @@ replyText = `Offline sandbox response for: "${prompt}". Select Cloudflare Worker
 console.error('OpenClaude request failed:', error);
 if (error && error.stopped) {
 stopped = true;
-statusEl.textContent = 'Engine: Stopped';
+if (sendEpoch === accountSessionEpoch) statusEl.textContent = 'Engine: Stopped';
 } else {
 isError = true;
 const failureText = String(error && error.message || '');
@@ -2748,23 +3801,26 @@ const accountOrLimitFailure = /\b401\b|\b403\b|\b429\b|sign.?in|rate.?limit|mess
 const actionableInputFailure = /\b413\b|payload too large|request too long|conversation too long|context length|too many tokens|invalid request|missing|required|not configured|worker url|failed to fetch|network|cors|unsupported|permission/i.test(failureText);
 const isSubstantialTask = prompt.length >= 350 || (prompt.length >= 160 && /\b(build|implement|develop|create|design|write|generate|analyze|research|refactor|debug|automate|plan|complete)\b/i.test(prompt)) || /\b(full project|entire project|whole codebase|multi[- ]step|step[- ]by[- ]step|from scratch|large task)\b/i.test(prompt);
 if (accountOrLimitFailure || actionableInputFailure) {
-  replyText = failureText || "**Couldn't complete the request**\\n\\nPlease check your sign-in, usage limit, or request details and try again.";
+  replyText = failureText || "**Couldn't complete the request**\n\nPlease check your sign-in, usage limit, or request details and try again.";
 } else if (isSubstantialTask) {
   replyText = 'Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk 😭';
 } else {
   replyText = error && error.timeout
-    ? `I don't know the answer bro\\njust google it 🫩\\n\\nmy creator will fix this problem\\n( that's what he said )`
-    : `**Couldn't get a reply**\\n\\n${failureText || 'Something went wrong while contacting the selected provider.'}\\n\\nSend your message again to retry, or open Settings to check the Worker URL.`;
+    ? `I don't know the answer bro\njust google it 🫩\n\nmy creator will fix this problem\n( that's what he said )`
+    : `**Couldn't get a reply**\n\n${failureText || 'Something went wrong while contacting the selected provider.'}\n\nSend your message again to retry, or open Settings to check the Worker URL.`;
 }
-statusEl.textContent = 'Engine: Connection failed';
+if (sendEpoch === accountSessionEpoch) statusEl.textContent = 'Engine: Connection failed';
 }
 } finally {
 clearTimeout(artifactPreviewTimer);
-activeRequest = null;
+if (activeRequest === requestController) activeRequest = null;
 updateComposerAction();
-sendBtn.disabled = false;
-sendBtn.textContent = '↑'; sendBtn.title = 'Send message'; sendBtn.setAttribute('aria-label','Send message');
+if (!activeRequest) {
+  sendBtn.disabled = false;
+  sendBtn.textContent = '↑'; sendBtn.title = 'Send message'; sendBtn.setAttribute('aria-label','Send message');
 }
+}
+if (sendEpoch !== accountSessionEpoch) return;
 if (stopped) {
 saveState();
 renderChat();
@@ -2775,13 +3831,14 @@ const wantedModel = (state.model || 'auto').trim();
 let finalAssistantMessage;
 if (streamingAssistant) {
 streamingAssistant.content = replyText;
-streamingAssistant.hasArtifact = generatedArtifact;
+streamingAssistant.hasArtifact = Boolean(generatedArtifact);
+if (generatedArtifact) { streamingAssistant.artifactId = generatedArtifact.id; streamingAssistant.artifact = generatedArtifact; }
 if (generatedImageDataUrl) { streamingAssistant.imageDataUrl = generatedImageDataUrl; streamingAssistant.imagePrompt = generatedImagePrompt; }
 streamingAssistant.isError = isError;
 if (answeredBy) { streamingAssistant.model = answeredBy; streamingAssistant.modelBackup = answeredBy !== wantedModel; } else { delete streamingAssistant.model; delete streamingAssistant.modelBackup; }
 finalAssistantMessage = streamingAssistant;
 } else {
-finalAssistantMessage = { role: 'assistant', content: replyText, hasArtifact: generatedArtifact, isError, ...(generatedImageDataUrl ? { imageDataUrl: generatedImageDataUrl, imagePrompt: generatedImagePrompt } : {}), ...(answeredBy ? { model: answeredBy, modelBackup: answeredBy !== wantedModel } : {}) };
+finalAssistantMessage = { role: 'assistant', content: replyText, hasArtifact: Boolean(generatedArtifact), ...(generatedArtifact ? { artifactId: generatedArtifact.id, artifact: generatedArtifact } : {}), isError, ...(generatedImageDataUrl ? { imageDataUrl: generatedImageDataUrl, imagePrompt: generatedImagePrompt } : {}), ...(answeredBy ? { model: answeredBy, modelBackup: answeredBy !== wantedModel } : {}) };
 thread.messages.push(finalAssistantMessage);
 }
 if (isError) {
@@ -2793,7 +3850,7 @@ if (isError) {
 if (!statusEl.textContent.includes('failed')) statusEl.textContent = 'Engine: Ready';
 saveState();
 renderChat();
-if (generatedArtifact) openArtifactPane();
+if (generatedArtifact) openArtifactPane(generatedArtifact);
 }
 
 function currentThread(){return state.threads.find(t=>t.id===state.activeThreadId);}
@@ -2801,14 +3858,14 @@ function closeChatMenu(){const m=document.getElementById('chatOptionsMenu');if(m
 function openChatMenu(){
  const menu=document.getElementById('chatOptionsMenu'),thread=currentThread();if(!thread)return;menu.innerHTML='';
  const actions=[
- ['Rename chat',()=>{const title=prompt('Chat name:',thread.title);if(title&&title.trim()){thread.title=title.trim().slice(0,80);saveState();renderSidebar();renderChat();}}],
- ['Share',async()=>{const url=location.href.split('#')[0]+'#chat='+encodeURIComponent(thread.id);try{if(navigator.share)await navigator.share({title:thread.title,url});else{await navigator.clipboard.writeText(url);alert('Chat link copied.');}}catch(e){}}],
- [thread.pinned?'Unpin chat':'Pin chat',()=>{thread.pinned=!thread.pinned;saveState();renderSidebar();}],
- [thread.locked?'Unlock chat':'Lock chat',()=>{if(thread.locked){const p=prompt('Enter chat password:');if(p===thread.lockPassword){thread.locked=false;thread.lockPassword='';saveState();renderChat();}else if(p!==null)alert('Wrong password.');}else{const p=prompt('Create a password for this chat:');if(p){thread.locked=true;thread.lockPassword=p;saveState();renderChat();}}}],
- ['Uploaded files',()=>{const f=[...new Set(thread.messages.flatMap(m=>m.attachments||[]))];alert(f.length?'Files in this chat:\n\n'+f.join('\n'):'No files uploaded in this chat.');}],
- ['Find in chat',()=>{const q=prompt('Find a phrase:');if(!q)return;const rows=[...document.querySelectorAll('.msg-row')],found=rows.filter(x=>x.textContent.toLowerCase().includes(q.toLowerCase()));if(found.length){found[0].scrollIntoView({behavior:'smooth',block:'center'});found[0].style.outline='2px solid #9aabff';setTimeout(()=>found[0].style.outline='',2200);}else alert('No matches found.');}],
- ['Delete',()=>{if(!confirm('Delete this chat? This cannot be undone.'))return;state.threads=state.threads.filter(t=>t.id!==thread.id);if(!state.threads.length)createNewThread();else state.activeThreadId=state.threads[0].id;saveState();renderSidebar();renderChat();}]
- ];actions.forEach(([label,fn],i)=>{const b=document.createElement('button');b.textContent=label;if(i===6)b.className='danger';b.onclick=()=>{closeChatMenu();fn();};menu.appendChild(b);});menu.hidden=false;
+ ['Rename chat',()=>promptRenameThread(thread)],
+ ['Share',async()=>{const url=location.href.split('#')[0]+'#chat='+encodeURIComponent(thread.id);try{if(navigator.share)await navigator.share({title:thread.title,url});else{await navigator.clipboard.writeText(url);showToast('Chat link copied.');}}catch(e){}}],
+ [thread.pinned?'Unpin chat':'Pin chat',()=>togglePinThread(thread)],
+ [thread.archived?'Unarchive chat':'Archive chat',()=>toggleArchiveThread(thread)],
+ [thread.locked?'Unlock chat':'Lock chat',()=>promptLockOrUnlockThread(thread)],
+ ['Uploaded files',()=>{const f=[...new Set(thread.messages.flatMap(m=>m.attachments||[]))];showToast(f.length?'Files: '+f.join(', '):'No files uploaded in this chat.');}],
+ ['Delete',()=>promptDeleteThread(thread)]
+ ];actions.forEach(([label,fn],i)=>{const b=document.createElement('button');b.textContent=label;if(i===actions.length-1)b.className='danger';b.onclick=()=>{closeChatMenu();fn();};menu.appendChild(b);});menu.hidden=false;
 }
 document.getElementById('chatMenuBtn').addEventListener('click',e=>{e.stopPropagation();const m=document.getElementById('chatOptionsMenu');if(m.hidden)openChatMenu();else closeChatMenu();});
 
@@ -2862,6 +3919,8 @@ document.getElementById('sidebarSearchBtn').addEventListener('click', () => {
 });
 const drawerBackdrop = document.getElementById('drawerBackdrop');
 function closeDrawer() {
+  closeChatContextMenu();
+  closeChatMenu();
   document.getElementById('sidebar').classList.remove('open');
   drawerBackdrop.classList.remove('open');
 }
@@ -2911,9 +3970,21 @@ if (e.target.id === 'settingsModal') e.currentTarget.classList.remove('open');
 });
 document.addEventListener('keydown', e => {
 if (e.key === 'Escape') {
-document.getElementById('settingsModal').classList.remove('open');
-document.getElementById('sidebar').classList.remove('open');
-document.getElementById('artifactPane').classList.remove('open');
+  const actionModal = document.getElementById('chatActionModal');
+  if (actionModal && actionModal.classList.contains('open')) {
+    closeChatActionModal();
+    return;
+  }
+  const ctxMenu = document.getElementById('chatContextMenu');
+  if (ctxMenu && !ctxMenu.hidden) {
+    closeChatContextMenu(true);
+    return;
+  }
+  closeChatMenu();
+  document.getElementById('settingsModal').classList.remove('open');
+  document.getElementById('sidebar').classList.remove('open');
+  drawerBackdrop?.classList.remove('open');
+  document.getElementById('artifactPane').classList.remove('open');
 }
 });
 document.getElementById('attachFilesBtn').addEventListener('click', () => document.getElementById('attachmentInput').click());
@@ -2941,8 +4012,10 @@ renderAttachmentPreview();updateComposerAction();event.target.value='';
 document.getElementById('connectGithubBtn').addEventListener('click', connectGithub);
 document.getElementById('checkConnectorsBtn').addEventListener('click', checkConnectorStatus);
 document.getElementById('googleSignOutBtn').addEventListener('click', async () => {
+  if (threadSaveTimer) { clearTimeout(threadSaveTimer); threadSaveTimer = null; }
   if (threadStorageReady) flushThreadSave();
   await threadWriteQueue;
+  clearAccountTransientRuntime();
   googleCredential = null;
   googleAccountEmail = '';
   googleAccountName = '';
@@ -2973,7 +4046,16 @@ document.getElementById('unhingedModeToggle').addEventListener('change', event =
   saveState();
 });
 document.getElementById('saveSettingsBtn').addEventListener('click', () => {
-  state.workerUrl = document.getElementById('workerUrlInput').value.trim() || defaultState.workerUrl;
+  const rawWorkerUrl = document.getElementById('workerUrlInput').value.trim() || defaultState.workerUrl;
+  let validatedWorkerUrl;
+  try {
+    validatedWorkerUrl = normalizeWorkerUrl(rawWorkerUrl);
+  } catch (error) {
+    showToast(error.message || 'Invalid Worker URL.');
+    return;
+  }
+  state.workerUrl = validatedWorkerUrl;
+  document.getElementById('workerUrlInput').value = validatedWorkerUrl;
     state.systemPrompt = document.getElementById('sysPromptInput').value.trim() || defaultState.systemPrompt;
   state.unhingedMode = Boolean(document.getElementById('unhingedModeToggle')?.checked);
   applyTheme();
@@ -3093,6 +4175,90 @@ html{font-size:14px!important}body{font-size:13px!important}
 #googleSignInButton:empty::before{content:"Loading Google sign-in…";display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--border-hairline);border-radius:999px;color:var(--text-secondary);font:500 13px var(--font-sans)}
 .auth-privacy{font-size:.75rem!important}.auth-error{font-size:.75rem!important}
 @media(max-height:650px){.auth-gate{align-items:flex-start!important;overflow-y:auto!important;padding:18px 14px!important}.auth-card{margin:auto!important;padding:20px 18px!important}.auth-brand{margin-bottom:12px!important}.auth-card p{margin-bottom:12px!important}}
+</style>
+<style id="ultron-chat-context-menu-styles">
+.drawer-scroll [data-thread-id]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
+.drawer-scroll [data-thread-id].is-pressing{background:rgba(255,255,255,.08)!important;transform:scale(.985);transition:transform .14s ease,background-color .14s ease}
+[data-theme="light"] .drawer-scroll [data-thread-id].is-pressing{background:rgba(0,0,0,.07)!important}
+.pinned-chat-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:38px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--text-secondary);text-align:left;font:13px var(--font-sans);cursor:pointer}
+.pinned-chat-item.active{background:var(--bg-elevated);color:var(--text-primary)}
+.pinned-chat-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chats-section .thread-item,.project-group-threads .thread-item,.archived-thread-list .thread-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:38px;padding:6px 11px;border:0;border-radius:9px;color:var(--text-secondary);cursor:pointer;font-size:12.5px}
+.chats-section .thread-item:hover,.project-group-threads .thread-item:hover,.archived-thread-list .thread-item:hover,.pinned-chat-item:hover{background:rgba(255,255,255,.05);color:var(--text-primary)}
+[data-theme="light"] .chats-section .thread-item:hover,[data-theme="light"] .project-group-threads .thread-item:hover,[data-theme="light"] .archived-thread-list .thread-item:hover,[data-theme="light"] .pinned-chat-item:hover{background:rgba(0,0,0,.05);color:var(--text-primary)}
+.chats-section .thread-item.active,.project-group-threads .thread-item.active,.archived-thread-list .thread-item.active{background:var(--bg-elevated);color:var(--text-primary)}
+.thread-item .thread-title{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:none}
+.thread-meta{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+.thread-project-pill{max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);color:var(--text-muted);font:500 10px/1.2 var(--font-sans)}
+[data-theme="light"] .thread-project-pill{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.08)}
+.thread-lock-badge{display:inline-flex;align-items:center;justify-content:center;color:var(--text-muted);flex:0 0 auto}
+.thread-lock-icon{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.projects-section-dynamic{padding:4px 0 6px}
+.project-group{display:flex;flex-direction:column;gap:2px;margin-bottom:4px}
+.project-group-toggle{width:100%;height:36px;display:flex;align-items:center;gap:9px;padding:0 11px;border:0;border-radius:9px;background:transparent;color:var(--text-primary);font:500 12.5px var(--font-sans);cursor:pointer;text-align:left}
+.project-group-toggle:hover{background:rgba(255,255,255,.05)}
+[data-theme="light"] .project-group-toggle:hover{background:rgba(0,0,0,.05)}
+.project-group-toggle svg:first-child{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:var(--text-secondary);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.project-group-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.project-group-count{color:var(--text-muted);font:500 11px var(--font-sans)}
+.project-group-toggle .ctx-chevron{width:14px;height:14px;flex:0 0 14px;fill:none;stroke:var(--text-muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .16s ease}
+.project-group-toggle.expanded .ctx-chevron{transform:rotate(90deg)}
+.project-group-threads{display:flex;flex-direction:column;gap:1px;padding-left:12px}
+.project-group-empty{padding:6px 11px;color:var(--text-muted);font:400 11.5px var(--font-sans)}
+.archived-section-dynamic{padding:6px 0 4px;border-top:1px solid var(--border-hairline);margin-top:6px}
+.archived-toggle-btn{width:100%;height:38px;display:flex;align-items:center;gap:10px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--text-secondary);font:500 12.5px var(--font-sans);cursor:pointer;text-align:left}
+.archived-toggle-btn:hover{background:rgba(255,255,255,.05);color:var(--text-primary)}
+[data-theme="light"] .archived-toggle-btn:hover{background:rgba(0,0,0,.05);color:var(--text-primary)}
+.archived-toggle-btn svg:first-child{width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.archived-count{margin-left:auto;padding:1px 7px;border-radius:999px;background:var(--bg-elevated);color:var(--text-muted);font:600 10.5px/1.4 var(--font-sans)}
+.archived-chevron{width:14px;height:14px;flex:0 0 14px;fill:none;stroke:var(--text-muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .16s ease}
+.archived-toggle-btn.expanded .archived-chevron{transform:rotate(90deg)}
+.archived-thread-list{display:flex;flex-direction:column;gap:2px;padding:4px 2px 0}
+.archived-thread-list[hidden]{display:none!important}
+.archive-restore-btn{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border-hairline);border-radius:7px;background:transparent;color:var(--text-secondary);cursor:pointer;padding:0}
+.archive-restore-btn:hover{background:var(--bg-elevated);color:var(--text-primary)}
+.archive-restore-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.chat-context-menu{position:fixed;z-index:10050;width:min(262px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;padding:8px;background:#232324;border:1px solid rgba(255,255,255,.09);border-radius:22px;box-shadow:0 22px 60px rgba(0,0,0,.72),0 4px 16px rgba(0,0,0,.36);color:#f4f4f5;transform-origin:top left;animation:ctxMenuPop .14s cubic-bezier(.16,1,.3,1)}
+.chat-context-menu[hidden]{display:none!important}
+@keyframes ctxMenuPop{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:scale(1)}}
+.chat-context-menu-item{display:flex;align-items:center;gap:14px;width:100%;min-height:46px;padding:0 14px;border:0;border-radius:13px;background:transparent;color:#f4f4f5;text-align:left;font:450 15px/1.25 var(--font-sans);cursor:pointer;transition:background-color .12s ease}
+.chat-context-menu-item:hover,.chat-context-menu-item:active{background:rgba(255,255,255,.08)}
+.chat-context-menu-item:focus-visible{background:rgba(255,255,255,.09);outline:none;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.26)}
+.chat-context-menu-item svg{width:20px;height:20px;flex:0 0 20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.chat-context-menu-item .ctx-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-context-menu-item .ctx-chevron{margin-left:auto;width:16px;height:16px;flex:0 0 16px;opacity:.85}
+.chat-context-menu-item .ctx-check{margin-left:auto;width:16px;height:16px;flex:0 0 16px;color:#8ab4f8}
+.chat-context-menu-item.is-danger{color:#f04438}
+.chat-context-menu-item.is-danger:hover,.chat-context-menu-item.is-danger:active,.chat-context-menu-item.is-danger:focus-visible{background:rgba(240,68,56,.14)}
+.chat-context-submenu-head{font-weight:600;min-height:42px}
+.chat-context-divider{height:1px;margin:5px 8px;background:rgba(255,255,255,.08)}
+.chat-context-empty{padding:10px 14px;color:rgba(255,255,255,.52);font:400 13px var(--font-sans)}
+
+#chatActionModal{z-index:10060}
+#chatActionModal[hidden]{display:none!important}
+.chat-action-modal-card{max-width:400px!important;padding:20px!important;border-radius:20px!important;background:var(--bg-surface)!important;border:1px solid var(--border-hairline)!important;box-shadow:0 24px 64px rgba(0,0,0,.55)!important;gap:12px!important}
+.chat-action-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.chat-action-modal-head h3{font-size:1.1rem!important;font-weight:600!important;margin:0!important;font-family:var(--font-sans)!important}
+.chat-action-modal-desc{margin:0;color:var(--text-secondary);font:400 13px/1.5 var(--font-sans)}
+.chat-action-modal-form{display:flex;flex-direction:column;gap:12px}
+.chat-action-input-wrap{position:relative;display:flex;align-items:center}
+.chat-action-input-wrap[hidden]{display:none!important}
+.chat-action-modal-input{width:100%;height:42px;padding:0 54px 0 13px;border-radius:11px;border:1px solid var(--border-hairline);background:var(--bg-canvas);color:var(--text-primary);font:400 14px var(--font-sans)}
+.chat-action-modal-input:focus{outline:none;border-color:var(--accent-terracotta)}
+.chat-action-pwd-toggle{position:absolute;right:8px;height:28px;padding:0 9px;border:0;border-radius:7px;background:var(--bg-elevated);color:var(--text-secondary);font:600 11px var(--font-sans);cursor:pointer}
+.chat-action-pwd-toggle[hidden]{display:none!important}
+.chat-action-modal-error{margin:0;color:#f04438;font:500 12px/1.4 var(--font-sans)}
+.chat-action-modal-error[hidden]{display:none!important}
+.chat-action-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
+.chat-action-btn{min-height:38px;padding:0 16px;border-radius:11px;font:600 13px var(--font-sans);cursor:pointer;border:1px solid transparent}
+.chat-action-btn.secondary{background:var(--bg-elevated);color:var(--text-primary);border-color:var(--border-hairline)}
+.chat-action-btn.primary{background:var(--accent-terracotta);color:var(--on-accent)}
+.chat-action-btn.primary.danger{background:#dc2626;color:#fff}
+.locked-chat-badge{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;margin:0 auto 16px;background:var(--bg-elevated);border:1px solid var(--border-hairline);color:var(--text-primary)}
+.locked-chat-badge svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.unlock-chat-btn{margin-top:8px}
+@media(prefers-reduced-motion:reduce){.chat-context-menu{animation:none}}
 </style>
 </body>
 </html>
