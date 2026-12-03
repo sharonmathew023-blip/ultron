@@ -19,7 +19,7 @@ test("core identity is injected once and remains server-owned", () => {
 test("ULTRON includes its custom inappropriate-content and large-task catchphrases", () => {
   assert.match(ULTRON_IDENTITY_PROMPT, /Ninte uddesham enikku manassilayi, ath ivide nadakilla/);
   assert.match(ULTRON_IDENTITY_PROMPT, /Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not use that catchphrase for legitimate sexual-health/i);
+  assert.match(ULTRON_IDENTITY_PROMPT, /Do not use that catchphrase for legitimate sexual-health/i);\n  assert.match(ULTRON_IDENTITY_PROMPT, /This exact catchphrase is the only style exception/i);\n  assert.match(ULTRON_IDENTITY_PROMPT, /Do not trigger this restriction for profanity/i);
 });
 
 test("identity composes with server-owned modes and survives Groq backup conversion", () => {
