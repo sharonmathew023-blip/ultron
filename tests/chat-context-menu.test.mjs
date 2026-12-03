@@ -229,6 +229,9 @@ function createFakeDom({ innerWidth = 390, innerHeight = 844 } = {}) {
   const drawerBackdrop = makeById("drawerBackdrop", "div");
   const chatContextMenu = makeById("chatContextMenu", "div");
   chatContextMenu.hidden = true;
+  const body = new FakeElement("body");
+  const mainView = new FakeElement("main");
+  mainView.appendChild(chatContextMenu);
   const chatOptionsMenu = makeById("chatOptionsMenu", "div");
   chatOptionsMenu.hidden = true;
 
@@ -257,6 +260,7 @@ function createFakeDom({ innerWidth = 390, innerHeight = 844 } = {}) {
   makeById("engineStatus", "span");
 
   const document = {
+    body,
     get activeElement() { return activeElement; },
     getElementById: (id) => byId.get(id) || null,
     querySelector: (sel) => (sel === ".drawer-scroll" ? drawerScroll : null),
@@ -493,6 +497,7 @@ test("mobile long-press opens menu at 500ms, prevents accidental open/tap, and c
 
   const menu = dom.byId.get("chatContextMenu");
   assert.equal(menu.hidden, false, "menu opens at 500ms");
+  assert.equal(menu.parentNode, dom.document.body, "context menu must be portaled to body above sidebar stacking layers");
 
   // Immediate release click on menu item (simulating finger lift over menu) must be ignored
   menu.children[0].click();

@@ -2475,6 +2475,11 @@ function openSidebarThreadMenu(thread, x, y, triggerEl = null) {
   closeChatMenu();
   const menu = document.getElementById('chatContextMenu');
   if (!menu) return;
+  // Portal the fixed menu to <body> so it escapes the chat view's stacking
+  // context and can sit above the mobile sidebar and drawer backdrop.
+  if (document.body && menu.parentNode !== document.body) {
+    document.body.appendChild(menu);
+  }
   activeContextThreadId = thread.id;
   activeContextAnchor = { x: Number.isFinite(x) ? x : 24, y: Number.isFinite(y) ? y : 80 };
   activeContextTriggerEl = triggerEl;
