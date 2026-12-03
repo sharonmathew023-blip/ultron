@@ -49,6 +49,7 @@ function createFakeDom({ innerWidth = 390, innerHeight = 844 } = {}) {
       this.placeholder = "";
       this.maxLength = 524288;
       this.tabIndex = -1;
+      this.pointerCaptureId = null;
       this.scrollTop = 0;
       this.scrollHeight = 100;
       this._rect = { left: 16, top: 100, right: 260, bottom: 140, width: 244, height: 40 };
@@ -120,6 +121,11 @@ function createFakeDom({ innerWidth = 390, innerHeight = 844 } = {}) {
     addEventListener(type, fn) {
       if (!this.listeners.has(type)) this.listeners.set(type, []);
       this.listeners.get(type).push(fn);
+    }
+    setPointerCapture(pointerId) { this.pointerCaptureId = pointerId; }
+    hasPointerCapture(pointerId) { return this.pointerCaptureId === pointerId; }
+    releasePointerCapture(pointerId) {
+      if (this.pointerCaptureId === pointerId) this.pointerCaptureId = null;
     }
     listenerCount(type) {
       return (this.listeners.get(type) || []).length;
@@ -480,6 +486,7 @@ test("mobile long-press opens menu at 500ms, prevents accidental open/tap, and c
   // 3. Long press for 500ms on first row opens menu and suppresses release click + accidental menu click
   const firstRow = dom.byId.get("threadList").children[0];
   firstRow.dispatchEvent({ type: "pointerdown", pointerId: 3, pointerType: "touch", button: 0, clientX: 50, clientY: 110 });
+  assert.equal(firstRow.hasPointerCapture(3), true, "the chat row must capture the active pointer");
   await advanceTime(490);
   assert.equal(dom.byId.get("chatContextMenu").hidden, true, "must not fire before 500ms");
   await advanceTime(15);
@@ -494,6 +501,7 @@ test("mobile long-press opens menu at 500ms, prevents accidental open/tap, and c
   // Release may be retargeted to the newly opened menu. It must end the gesture,
   // suppress only the synthetic release click, and allow the next intentional action.
   menu.dispatchEvent({ type: "pointerup", pointerId: 3, pointerType: "touch", clientX: 50, clientY: 110 });
+  assert.equal(firstRow.hasPointerCapture(3), false, "pointer capture must be released after pointerup");
   menu.children[0].click();
   assert.equal(ctx.state.threads[0].pinned || false, false, "release click must not activate a menu action");
   firstRow.dispatchEvent({ type: "click", bubbles: true });
