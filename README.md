@@ -45,6 +45,8 @@ node --test modes.test.mjs
 node --test tests/client-timeout.test.mjs
 node --test identity.test.mjs
 node --test tests/device-registry.test.mjs
+node --test tests/device-bridge.test.mjs
+node --test tests/device-agent.test.mjs
 node --test memory.test.mjs
 ```
 
