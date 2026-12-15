@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "phases": [
+    {
+      "id": "phase-1-repository-inventory",
+      "title": "Repository Intelligence Layer",
+      "implementationPrompt": "Build a bounded, read-only PowerShell 5.1 repository inventory in the detached worktree. Collect top-level entries, bounded tree, extension counts, tests, entry points, and README/CI test references. Exclude secrets, generated and binary content; reject reparse points; enforce traversal and output limits. Pass inventory separately from untrusted issue text. Add Windows PowerShell 5.1 tests and documentation.",
+      "completionChecks": [
+        { "path": "issue-runner/RepositoryInventory.ps1", "pattern": "function Get-UltronRepositoryInventory" },
+        { "path": "issue-runner/Invoke-UltronIssueRunner.ps1", "pattern": "Repository inventory (trusted" }
+      ],
+      "tests": ["powershell-issue-runner"]
+    },
+    {
+      "id": "phase-2-intelligent-analysis",
+      "title": "Intelligent Task Analysis",
+      "implementationPrompt": "Use trusted repository inventory to analyse untrusted GitHub issues and produce a strict JSON implementation plan. Identify modules, dependencies, affected files, relevant tests, risks, ordered steps, verified facts and assumptions. Validate JSON and bounded field contents. Track Codex process execution separately from analysis validation. Preserve read-only execution and retry protections.",
+      "completionChecks": [
+        { "path": "issue-runner/Invoke-UltronIssueRunner.ps1", "pattern": "function ConvertFrom-AnalysisJson" },
+        { "path": "issue-runner/Invoke-UltronIssueRunner.ps1", "pattern": "analysis-failed" }
+      ],
+      "tests": ["powershell-issue-runner"]
+    },
+    {
+      "id": "phase-3-evidence-analysis",
+      "title": "Evidence-Based Analysis",
+      "implementationPrompt": "Independently verify analysis evidence within the detached worktree. Validate file paths, reject reparse points and traversal, check positive in-range line references and optional symbols, verify recommended test and affected-file paths, and keep facts, inferences, and unsupported claims separate. Assign confidence deterministically with reasons. Add PowerShell 5.1 tests and docs.",
+      "completionChecks": [
+        { "path": "issue-runner/Invoke-UltronIssueRunner.ps1", "pattern": "function Resolve-WorktreeEvidence" },
+        { "path": "issue-runner/Invoke-UltronIssueRunner.ps1", "pattern": "function Add-VerifiedRepositoryEvidence" }
+      ],
+      "tests": ["powershell-issue-runner"]
+    },
+    {
+      "id": "phase-4-autopilot-controller",
+      "title": "Resumable isolated autopilot controller",
+      "implementationPrompt": "Implement a resumable controller that reads this phase manifest, selects the first incomplete phase, generates a bounded implementation prompt, uses a detached worktree and restricted Codex sandbox with network disabled, runs only allowlisted tests, independently checks phase evidence and unsafe diffs, records durable state, and creates an immutable local checkpoint only after all checks pass. Never deploy or perform remote writes. Preserve failed worktrees for inspection and obey the retry limit.",
+      "completionChecks": [
+        { "path": "ultron-autopilot.ps1", "pattern": "function Invoke-UltronAutopilot" },
+        { "path": "tests/autopilot.test.ps1", "pattern": "autopilot tests:" }
+      ],
+      "tests": ["powershell-issue-runner", "powershell-autopilot", "javascript-suite"]
+    }
+  ]
+}

@@ -14,7 +14,8 @@ const MAX_PNG_BYTES = 8_000_000;
 const SCREENSHOT_PATH = "/data/local/tmp/ultron-screen.png";
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 // A package name must have at least two segments, for example com.google.android.youtube.
-const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}(\.[A-Za-z0-9_]{1,40}){1,6}$/;
+export const DEVICE_PACKAGE_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,40}(\.[A-Za-z0-9_]{1,40}){1,6}$/;
+const PACKAGE_NAME = DEVICE_PACKAGE_NAME_RE;
 const SERIAL_NAME = /^[A-Za-z0-9._:-]{1,64}$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 

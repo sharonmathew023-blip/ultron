@@ -14,32 +14,42 @@
 <div class="brand">ULTRON</div>
 <a class="back" href="./">← Back to ULTRON</a>
 <h1>Privacy notice</h1>
-<p class="muted">Last updated: 8 November 2026</p>
-<div class="note"><strong>In short:</strong> Your chat history is saved in this browser, not in a ULTRON cloud chat database. Your prompts and attachments are sent to Google Gemini to generate replies. Other visitors cannot open your browser's chat history.</div>
+<p class="muted">Last updated: 14 December 2026</p>
+<div class="note"><strong>In short:</strong> Your full chat history (including attachments) is saved locally in your browser. For signed-in accounts, ULTRON also syncs bounded text-only conversation archives and explicit preference notes to Cloudflare KV scoped to your Google account ID. Prompts, text attachments, and optional device screenshots are sent to external AI providers to generate responses.</div>
 
-<h2>1. Google sign-in</h2>
-<p>You must sign in with Google before sending messages. ULTRON verifies your Google sign-in token with Google. The token is held in the current browser tab's memory and is not intentionally saved in local storage. ULTRON uses the Google account's stable subject identifier to apply per-account rate limits. ULTRON does not need access to your Google Drive, Gmail, contacts, or other Google services.</p>
+<h2>1. Google sign-in and session tokens</h2>
+<p>You must sign in with Google before sending messages. ULTRON verifies your Google ID token (RS256) server-side in the Cloudflare Worker using Google's public keys. In the browser, your Google ID token is stored in <code>sessionStorage</code> for the current tab session and automatically cleared on sign-out or after 15 minutes of inactivity. ULTRON uses your Google subject identifier (<code>sub</code>) for per-account rate limiting and cloud storage scoping, and does not request access to Google Drive, Gmail, or contacts.</p>
 
-<h2>2. Your chats and attachments</h2>
-<p>Conversation history and app settings are stored locally in your browser using IndexedDB and browser storage. ULTRON does not currently provide cross-device chat sync or a server-side chat-history feature. Anyone who can use your unlocked browser profile may be able to access its locally saved chats. Clear the site's browser data to remove locally stored conversations.</p>
-<p>When you send a message, the message content and any supported attachments are transmitted through the ULTRON Cloudflare Worker to Google's Gemini API to generate a response. Do not submit passwords, payment details, government ID numbers, or other highly sensitive information.</p>
+<h2>2. Chats, memory, and cloud synchronization</h2>
+<p>Full conversation threads and local preferences are stored in your browser using IndexedDB and <code>localStorage</code>, isolated per signed-in email. When cloud storage (<code>ULTRON_STATE</code> Cloudflare KV) is configured, ULTRON synchronizes up to 40 recent text-only conversation threads (up to 120 KB total; binary attachments are excluded) and up to 100 explicit, low-risk preference facts under your verified Google subject ID.</p>
+<p><strong>Storage and lock limitations:</strong> Conversations in browser storage and Cloudflare KV are not end-to-end encrypted at rest. The per-chat password lock hides locked threads in the local browser UI only; it does not encrypt message text on disk or in cloud KV backups. Do not submit passwords, payment details, government ID numbers, or highly sensitive personal data.</p>
 
-<h2>3. Rate limiting and technical data</h2>
-<p>ULTRON applies approximate per-account and per-IP request limits to reduce abuse and protect the service's shared AI quota. Cloudflare's rate-limiting system uses your Google account identifier and network IP address as rate-limit keys. These counters are used for abuse prevention, not to show your identity to other visitors.</p>
-
-<h2>4. Service providers</h2>
+<h2>3. AI providers, images, connected apps, and device control</h2>
 <ul>
-<li><strong>Google:</strong> Google Identity Services handles sign-in, and the Gemini API processes prompts and attachments to generate answers. Google's handling of this data is governed by its applicable terms and privacy information.</li>
-<li><strong>Cloudflare:</strong> Hosts and runs the ULTRON API Worker and rate-limiting infrastructure. Cloudflare may process technical request data under its own policies.</li>
-<li><strong>GitHub Pages:</strong> Hosts the public ULTRON website.</li>
+<li><strong>Google Gemini:</strong> Primary provider for text chat, Research grounding, tool orchestration, and visual analysis.</li>
+<li><strong>Groq and Cloudflare Workers AI (text fallback):</strong> When Gemini is unavailable, text-only requests may fall back to Groq (if <code>GROQ_API_KEY</code> is configured) and then Cloudflare Workers AI. Image/PDF attachments are not forwarded to text-only backup providers.</li>
+<li><strong>Cloudflare Workers AI (FLUX images):</strong> Image generation (FLUX.1 Schnell) and image editing (FLUX.2 Klein) send your image prompt and edited image attachments to Cloudflare Workers AI.</li>
+<li><strong>Owner-only Composio and web reader:</strong> For the configured owner account only, ULTRON can query read-only GitHub tools via Composio Connect MCP (<code>connect.composio.dev</code>) and fetch allowlisted public HTTPS pages through <code>/browse</code>.</li>
+<li><strong>Local Android device control (owner-only):</strong> The local device token stays in browser memory only and never goes to Cloudflare. However, screenshots captured from your USB-connected phone are resized in the browser and sent through the Cloudflare Worker to Google Gemini so the model can inspect the screen. ULTRON does not store those screenshots server-side.</li>
 </ul>
 
-<h2>5. Sharing</h2>
-<p>ULTRON does not publish your chats or make them visible to other visitors. Your chat history stays in your browser unless you choose to share or export it. Your prompts are still sent to the service providers listed above so the app can work.</p>
+<h2>4. Rate limiting and technical data</h2>
+<p>ULTRON enforces per-account and per-IP rate limits in Cloudflare Workers using your Google subject identifier and network IP address as rate-limit keys, plus KV-backed model cooldown metadata (no prompts or tokens are logged).</p>
 
-<h2>6. Security and limits</h2>
-<p>The Gemini API key is kept in Cloudflare Worker secrets and is not included in the website code. No internet service can promise perfect security. Sign out on shared devices, keep your browser updated, and avoid sending information you would not want processed by the providers above.</p>
+<h2>5. Infrastructure providers</h2>
+<ul>
+<li><strong>Google:</strong> Google Identity Services for sign-in and Gemini API for inference and search grounding.</li>
+<li><strong>Cloudflare:</strong> Hosts the ULTRON API Worker, rate limiters, KV storage, Durable Object replay guard, and Workers AI.</li>
+<li><strong>Groq &amp; Composio:</strong> Optional server-side text fallback (Groq) and owner-only GitHub MCP connector (Composio).</li>
+<li><strong>GitHub Pages:</strong> Hosts the static ULTRON frontend.</li>
+</ul>
 
-<h2>7. Changes and contact</h2>
+<h2>6. Sharing</h2>
+<p>ULTRON does not publish your chats or make them visible to other visitors. Your prompts, attachments, and optional device screenshots are still processed by the third-party providers listed above so the requested features can work.</p>
+
+<h2>7. Security and limits</h2>
+<p>Provider API keys, owner identity configuration, and device signing secrets remain in Cloudflare Worker Secrets and are never delivered to the browser. No internet service can guarantee absolute security; sign out on shared devices and avoid sending sensitive secrets.</p>
+
+<h2>8. Changes and contact</h2>
 <p>This notice may change as ULTRON gains features. For privacy questions, contact the site owner through the contact details published on the <a href="https://sharonmathew023-blip.github.io/SHARON2004/">owner's portfolio</a>.</p>
 </main></body></html>

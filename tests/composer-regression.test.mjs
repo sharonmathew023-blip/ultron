@@ -55,6 +55,8 @@ test("signing out clears the visible workspace and closes its account database",
 test("non-owner accounts never turn ordinary skill-enabled chat into a connected-tool request", () => {
   assert.ok(html.includes("let connectedAppsAvailable = false"));
   assert.ok(html.includes("const toolSession = connectedAppsAvailable && skillTools.includes('github.read')"));
+  assert.ok(html.includes("? (String(state.composioSessionId || '').trim() || null)"));
+  assert.doesNotMatch(html, /state\.composioSessionId\s*\|\|\s*\(activation\.activeSkills\.length/);
   assert.ok(html.includes("'/account/access'"));
   assert.ok(html.includes('id="appConnectorsSection" style="display:none'));
 });
@@ -178,6 +180,25 @@ test("clicking an older artifact pill opens that older artifact instead of state
   assert.equal(ctx.state.activeArtifact.id, "art-old");
 });
 
+test("formatMarkdown preserves special $-replacement tokens inside inline code spans", () => {
+  const formatMatch = html.match(/function formatMarkdown\(markdown\) \{[\s\S]*?return output\.join\('\\n'\);\n\}/)?.[0];
+  assert.ok(formatMatch, "expected formatMarkdown in index.html");
+  const ctx = {};
+  vm.runInNewContext(formatMatch, ctx);
+  const rendered = ctx.formatMarkdown("Use `$&`, `$$`, `$'`, and `$1` safely.");
+  assert.match(rendered, /<code>\$&amp;<\/code>/);
+  assert.match(rendered, /<code>\$\$<\/code>/);
+  assert.match(rendered, /<code>\$&#39;<\/code>/);
+  assert.match(rendered, /<code>\$1<\/code>/);
+  assert.doesNotMatch(rendered, /OPENCLAUDECODE\d+TOKEN/);
+
+  const formatted = ctx.formatMarkdown("# Title\n\n- **$&** and [link](https://example.com/?q=$&)\n\n```js\nconst x = '$&';\n```");
+  assert.match(formatted, /<h1>Title<\/h1>/);
+  assert.match(formatted, /<li><strong>\$&amp;<\/strong>/);
+  assert.match(formatted, /<a href="https:\/\/example\.com\/\?q=\$&amp;"/);
+  assert.match(formatted, /<code class="language-js" data-language="js">const x = &#39;\$&amp;&#39;;<\/code>/);
+});
+
 test("account switch and sign-out clear previous-account memory, timers, attachments, and ignore stale async replies", async () => {
   const accountSnippet = html.match(/let accountSessionEpoch = 0;[\s\S]*?console\.warn\('ULTRON cloud archive restore failed:', error\.message\);\n  \}\n\}/)?.[0];
   const signOutSnippet = html.match(/document\.getElementById\('googleSignOutBtn'\)\.addEventListener\('click', async \(\) => \{[\s\S]*?showGoogleLogin\('You have signed out\.'\);\n\}\);/)?.[0];
@@ -189,6 +210,7 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
   let conversationPutCount = 0;
   let attachmentPreviewRendered = 0;
   let clearedTimers = 0;
+  let deviceDisconnects = 0;
   let activeTimerId = 0;
   const timers = new Map();
   const store = new Map();
@@ -252,6 +274,7 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
     renderAttachmentPreview: () => { attachmentPreviewRendered++; },
     showToast: () => {},
     showGoogleLogin: () => {},
+    disconnectDeviceAgent: () => { deviceDisconnects++; },
     window: { google: { accounts: { id: { disableAutoSelect: () => {} } } } },
     fetch: async (url, init = {}) => {
       if (String(url).endsWith("/memory") && (!init.method || init.method === "GET")) {
@@ -306,4 +329,5 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
   assert.equal(ctx.selectedAttachments.length, 0);
   assert.equal(ctx.activeAccountEmail, "");
   assert.equal(timers.size, 0);
+  assert.ok(deviceDisconnects >= 1, "sign-out must clear the phone agent token");
 });

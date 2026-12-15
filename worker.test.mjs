@@ -22,7 +22,7 @@ shrink("BACKOFF_MAX_MS", 100);
 shrink("MIN_ATTEMPT_MS", 50);
 shrink("TOTAL_BUDGET_MS", 5000);
 source += `
-export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent, normalizeComposioRedirectUrl };
+export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, toComposioAgentStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent, normalizeComposioRedirectUrl, validateMcpArguments, verifyDeviceActionProof };
 export function __reset() { memCooldowns.clear(); kvCooldownCache = { at: 0, map: {} }; }
 export function __resetJwks() { googleJwksCache = null; googleJwksExpiresAt = 0; googleJwksFetchedAt = 0; googleJwksInflight = null; }
 `;
@@ -30,6 +30,120 @@ const tmpFile = path.join(here, ".worker.under-test.mjs");
 fs.writeFileSync(tmpFile, source);
 process.on("exit", () => { try { fs.unlinkSync(tmpFile); } catch {} });
 const W = await import(pathToFileURL(tmpFile).href);
+
+test("MCP arguments are checked against a strict server-side schema", () => {
+  const schema = { type: "object", properties: { query: { type: "string", minLength: 1 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false };
+  assert.doesNotThrow(() => W.validateMcpArguments(schema, { query: "issues", limit: 5 }));
+  for (const args of [{}, { query: 5 }, { query: "", limit: 1 }, { query: "issues", limit: 11 }, { query: "issues", admin: true }]) {
+    assert.throws(() => W.validateMcpArguments(schema, args));
+  }
+});
+
+test("the local-agent verification endpoint authenticates its caller and checks the full signed proof", async () => {
+  const proof = { id: "dev-11111111-2222-3333-4444-555555555555", name: "device_tap", args: { x: 3, y: 4 }, round: 2, expiresAt: Date.now() + 60_000, sub: "user-verified-1" };
+  proof.signature = await W.signDeviceAction("test-device-signing-secret-0123456789", proof);
+  const env = { ULTRON_DEVICE_SIGNING_SECRET: "test-device-signing-secret-0123456789", ULTRON_DEVICE_AGENT_VERIFY_SECRET: "local-agent-verification-secret-0123456789" };
+  const call = (body, authorization = "Bearer " + env.ULTRON_DEVICE_AGENT_VERIFY_SECRET, envOverride = env) => W.default.fetch(new Request("https://worker.test/device/verify", { method: "POST", headers: { Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(body) }), envOverride, { waitUntil() {} });
+  assert.deepEqual(await (await call(proof)).json(), { verified: true });
+  assert.equal((await call(proof, "Bearer " + "x".repeat(40))).status, 401);
+  for (const altered of [
+    { ...proof, id: "dev-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+    { ...proof, name: "device_open_app", args: { packageName: "com.android.settings" } },
+    { ...proof, args: { x: 9, y: 4 } },
+    { ...proof, round: 3 },
+    { ...proof, expiresAt: proof.expiresAt + 1 },
+    { ...proof, sub: "another-user" },
+    { ...proof, unexpected: true },
+  ]) assert.equal((await call(altered)).status, 403);
+  assert.equal((await call(proof, "Bearer " + env.ULTRON_DEVICE_AGENT_VERIFY_SECRET, { ...env, ULTRON_DEVICE_SIGNING_SECRET: undefined })).status, 503);
+  assert.equal((await call(proof, "Bearer " + env.ULTRON_DEVICE_AGENT_VERIFY_SECRET, { ...env, ULTRON_DEVICE_AGENT_VERIFY_SECRET: undefined })).status, 503);
+});
+
+test("Durable Object replay claims are atomic, expire, and fail closed on storage errors", async () => {
+  const records = new Map();
+  let tail = Promise.resolve();
+  let failStorage = false;
+  const storage = {
+    transaction(callback) {
+      const run = tail.then(async () => {
+        if (failStorage) throw new Error("storage unavailable");
+        const tx = {
+          list: async ({ prefix, limit, startAfter }) => new Map([...records].filter(([key]) => key.startsWith(prefix) && (!startAfter || key > startAfter)).sort(([a], [b]) => a.localeCompare(b)).slice(0, limit)),
+          get: async key => records.get(key),
+          put: async (key, value) => records.set(key, value),
+          delete: async key => records.delete(key),
+        };
+        return callback(tx);
+      });
+      tail = run.catch(() => {});
+      return run;
+    },
+  };
+  const guard = new W.DeviceReplayGuard({ storage });
+  const claim = id => guard.fetch(new Request("https://guard.test/claim", { method: "POST", body: JSON.stringify({ id }) }));
+  const id = "dev-11111111-2222-3333-4444-555555555555";
+  const results = await Promise.all([claim(id), claim(id)]);
+  assert.deepEqual((await Promise.all(results.map(async response => (await response.json()).fresh))).sort(), [false, true]);
+  assert.equal((await (await claim(id)).json()).fresh, false, "duplicate claim remains rejected");
+  records.set("device-action:v1:dev-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", { expiresAt: Date.now() - 1 });
+  const expiredId = "dev-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  assert.equal((await (await claim(expiredId)).json()).fresh, true, "expired IDs can be claimed again");
+  failStorage = true;
+  assert.equal((await claim("dev-bbbbbbbb-cccc-dddd-eeee-ffffffffffff")).status, 503);
+});
+
+test("every individual Composio execution is checked against its fetched trusted schema", async () => {
+  const targetSchema = { type: "object", properties: { owner: { type: "string", minLength: 1 } }, required: ["owner"], additionalProperties: false };
+  const metaTools = [
+    { name: "COMPOSIO_GET_TOOL_SCHEMAS", inputSchema: { type: "object", properties: { tool_slugs: { type: "array", items: { type: "string" } } }, required: ["tool_slugs"], additionalProperties: false } },
+    { name: "COMPOSIO_MULTI_EXECUTE_TOOL", inputSchema: { type: "object", properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object", additionalProperties: true } }, required: ["tool_slug", "arguments"], additionalProperties: false } } }, required: ["tools"], additionalProperties: false } },
+  ];
+  async function execute(argumentsValue, { provideSchema = true } = {}) {
+    const calls = [];
+    let modelRound = 0;
+    const { token } = await authSetup({ onFetch: async (url, init) => {
+      if (url === "https://connect.composio.dev/mcp") {
+        const rpc = JSON.parse(init.body);
+        if (rpc.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {} }), { status: 200, headers: { "MCP-Session-Id": "test-session" } });
+        if (rpc.method === "notifications/initialized") return new Response("", { status: 202 });
+        if (rpc.method === "tools/list") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: metaTools } }), { status: 200 });
+        if (rpc.method === "tools/call") {
+          calls.push(rpc.params.name);
+          const result = rpc.params.name === "COMPOSIO_GET_TOOL_SCHEMAS"
+            ? { structuredContent: { tools: provideSchema ? [{ tool_slug: "GITHUB_MCP_GET_ME", input_schema: targetSchema }] : [] } }
+            : { structuredContent: { ok: true } };
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), { status: 200 });
+        }
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        modelRound++;
+        const part = modelRound === 1
+          ? { functionCall: { name: "COMPOSIO_GET_TOOL_SCHEMAS", args: { tool_slugs: ["GITHUB_MCP_GET_ME"] } } }
+          : modelRound === 2
+            ? { functionCall: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", args: { tools: [{ tool_slug: "GITHUB_MCP_GET_ME", arguments: argumentsValue }] } } }
+            : { text: "Finished." };
+        return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [part] } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error("unexpected fetch " + url);
+    } });
+    const response = await W.default.fetch(new Request("https://worker.test/chat/completions", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "auto", enableTools: true, composioSessionId: "test-session", messages: [{ role: "user", content: "read profile" }] }),
+    }), { GOOGLE_CLIENT_ID: CLIENT_ID, ULTRON_OWNER_EMAIL: "owner@example.com", GEMINI_API_KEY: FAKE_KEY, COMPOSIO_API_KEY: "ck_test_1234567890", DEFAULT_MODEL: "model-a", ULTRON_USER_LIMITER: { limit: async () => ({ success: true }) }, ULTRON_IP_LIMITER: { limit: async () => ({ success: true }) } }, { waitUntil() {} });
+    return { response, calls };
+  }
+
+  const good = await execute({ owner: "octocat" });
+  assert.equal(good.response.status, 200, await good.response.clone().text());
+  assert.deepEqual(good.calls, ["COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MULTI_EXECUTE_TOOL"]);
+  for (const malformed of [{ owner: 7 }, { owner: "octocat", unexpected: true }, {}]) {
+    const result = await execute(malformed);
+    assert.equal(result.response.status, 200);
+    assert.deepEqual(result.calls, ["COMPOSIO_GET_TOOL_SCHEMAS"], "malformed per-tool arguments must not be sent to Composio");
+  }
+  const missingSchema = await execute({ owner: "octocat" }, { provideSchema: false });
+  assert.deepEqual(missingSchema.calls, ["COMPOSIO_GET_TOOL_SCHEMAS"], "no per-tool schema means no execution");
+});
 
 const FAKE_KEY = "AIzaSyD-FAKEFAKEFAKEFAKEFAKEFAKE12345";
 const enc = new TextEncoder();
@@ -907,4 +1021,705 @@ test("sensitive routes use separate rate-limit namespaces without consuming chat
 
   // Chat completion user quota key ("user-rl-1") was untouched by memory/conversations/browse/composio requests.
   assert.equal(counts.get("user-rl-1"), undefined);
+});
+
+// --- device tools: the browser runs the phone action, the Worker only routes it ---
+const DEVICE_ID = "dev-11111111-2222-3333-4444-555555555555";
+const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]).toString("base64");
+const geminiParts = (parts) => () => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+function deviceFrame(body) {
+  const line = body.split("\n").find((l) => l.startsWith("data:") && !l.includes("[DONE]"));
+  assert.ok(line, "expected a data frame");
+  return JSON.parse(line.slice(5));
+}
+
+const DEVICE_SECRET = "test-device-signing-secret-0123456789";
+const DEVICE_SUB = "user-device-1";
+
+// Builds a pending block that the Worker itself would sign for DEVICE_SUB.
+async function signedPending({ id = DEVICE_ID, name = "device_tap", args = { x: 1, y: 2 }, round = 1, expiresAt = Date.now() + 60_000, signature } = {}) {
+  const signatureValue = signature === undefined
+    ? await W.signDeviceAction(DEVICE_SECRET, { id, name, args, round, expiresAt, sub: DEVICE_SUB })
+    : signature;
+  return { id, name, args, round, expiresAt, sub: DEVICE_SUB, signature: signatureValue };
+}
+
+function makeReplayGuard() {
+  const map = new Map();
+  return {
+    map,
+    idFromName(name) { return name; },
+    get(name) { return { fetch: async (_url, init) => {
+      const { id } = JSON.parse(init.body);
+      const key = name + ":" + id;
+      if (map.has(key)) return Response.json({ fresh: false });
+      map.set(key, true);
+      return Response.json({ fresh: true });
+    } }; },
+  };
+}
+
+async function deviceSetup({ handler, sub = DEVICE_SUB, email = "owner@example.com", limiter = { limit: async () => ({ success: true }) }, replayGuard = makeReplayGuard() } = {}) {
+  const seen = { bodies: [] };
+  const { token } = await authSetup({ sub, email, onFetch: async (url, init) => {
+    if (!String(url).includes("generativelanguage.googleapis.com")) throw new Error("unexpected fetch: " + url);
+    seen.bodies.push(JSON.parse(init.body));
+    return handler(init);
+  }});
+  const env = (extra = {}) => ({ GOOGLE_CLIENT_ID: CLIENT_ID, GEMINI_API_KEY: FAKE_KEY, ULTRON_OWNER_EMAIL: "owner@example.com", DEFAULT_MODEL: "model-a", ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET, ...(replayGuard ? { DEVICE_REPLAY_GUARD: replayGuard } : {}), ULTRON_USER_LIMITER: limiter, ULTRON_IP_LIMITER: limiter, ...extra });
+  const post = (body, envVars = env()) => W.default.fetch(new Request("https://worker.test/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify({ model: "auto", ...body }),
+  }), envVars, { waitUntil() {} });
+  return { post, env, seen, token };
+}
+
+const userMessages = [{ role: "user", content: "tap the middle of the screen" }];
+
+test("device: a valid function call returns one ultron_device_request frame", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ functionCall: { name: "device_tap", args: { x: 540, y: 1200 } } }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("Content-Type"), /text\/event-stream/);
+  const frame = deviceFrame(await res.text());
+  const request = frame.ultron_device_request;
+  assert.match(request.id, /^dev-[0-9a-f-]{36}$/);
+  assert.equal(request.name, "device_tap");
+  assert.deepEqual(request.args, { x: 540, y: 1200 });
+  assert.equal(request.round, 1);
+  assert.equal(request.otherCalls, 0);
+  assert.equal(frame.choices[0].delta.content, undefined, "a device frame carries no text");
+  assert.equal(t.seen.bodies.length, 1, "one Gemini call per request");
+  assert.deepEqual(t.seen.bodies[0].tools[0].functionDeclarations.map((d) => d.name),
+    ["device_open_app", "device_screenshot", "device_tap", "device_swipe"]);
+});
+
+test("device: an unknown function name is refused and never becomes a frame", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ functionCall: { name: "device_shell", args: { cmd: "id" } } }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /Unknown device action/i);
+});
+
+test("device: malformed arguments are refused", async () => {
+  const cases = [
+    { name: "device_tap", args: { x: "540", y: 1200 } },
+    { name: "device_tap", args: { x: 540 } },
+    { name: "device_tap", args: { x: 540, y: 1200, extra: 1 } },
+    { name: "device_tap", args: { x: 540, y: -4 } },
+    { name: "device_open_app", args: { packageName: "com.foo; id" } },
+    { name: "device_open_app", args: { packageName: "nodots" } },
+    { name: "device_swipe", args: { x1: 1, y1: 2, x2: 3, y2: 4, durationMs: 5000 } },
+    { name: "device_screenshot", args: { zoom: 2 } },
+  ];
+  for (const call of cases) {
+    const t = await deviceSetup({ handler: geminiParts([{ functionCall: call }]) });
+    const res = await t.post({ deviceTools: true, messages: userMessages });
+    assert.equal(res.status, 400, JSON.stringify(call));
+  }
+});
+
+test("device: a matching result rebuilds the function call and response for Gemini", async () => {
+  let call = 0;
+  const t = await deviceSetup({ handler: () => {
+    call += 1;
+    return geminiParts(call === 1
+      ? [{ functionCall: { name: "device_tap", args: { x: 540, y: 1200 } } }]
+      : [{ text: "Tapped the middle of the screen." }])();
+  }});
+  const first = await t.post({ deviceTools: true, messages: userMessages });
+  const request = deviceFrame(await first.text()).ultron_device_request;
+
+  const second = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: { id: request.id, name: request.name, args: request.args, round: request.round, expiresAt: request.expiresAt, signature: request.signature },
+    deviceResult: { id: request.id, name: request.name, ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(second.status, 200);
+  assert.match(await second.text(), /Tapped the middle of the screen/);
+  const sent = t.seen.bodies[1].contents;
+  const callTurn = sent.find((turn) => turn.role === "model" && turn.parts.some((p) => p.functionCall));
+  assert.equal(callTurn.parts[0].functionCall.name, "device_tap");
+  assert.deepEqual(callTurn.parts[0].functionCall.args, { x: 540, y: 1200 });
+  const resultTurn = sent.find((turn) => turn.role === "user" && turn.parts.some((p) => p.functionResponse));
+  assert.equal(resultTurn.parts[0].functionResponse.name, "device_tap");
+  assert.match(resultTurn.parts[0].functionResponse.response.result, /"ok":true/);
+});
+
+test("device: a result with the wrong action id is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending(),
+    deviceResult: { id: "dev-99999999-2222-3333-4444-555555555555", name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /pending action id/i);
+  assert.equal(t.seen.bodies.length, 0, "Gemini is not called for a mismatched result");
+});
+
+test("device: a result with the wrong function name is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending(),
+    deviceResult: { id: DEVICE_ID, name: "device_swipe", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /pending action name/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: only one of several requested actions is sent to the browser", async () => {
+  const t = await deviceSetup({ handler: geminiParts([
+    { functionCall: { name: "device_tap", args: { x: 10, y: 20 } } },
+    { functionCall: { name: "device_swipe", args: { x1: 1, y1: 2, x2: 3, y2: 4, durationMs: 300 } } },
+  ]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 200);
+  const request = deviceFrame(await res.text()).ultron_device_request;
+  assert.equal(request.name, "device_tap");
+  assert.deepEqual(request.args, { x: 10, y: 20 });
+  assert.equal(request.otherCalls, 1);
+});
+
+test("device: a screenshot result becomes an inline image, and an oversized one is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "seen" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending({ name: "device_screenshot", args: {} }),
+    deviceResult: { id: DEVICE_ID, name: "device_screenshot", ok: true, pngBase64: PNG_B64 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 200);
+  const parts = t.seen.bodies[0].contents.flatMap((turn) => turn.parts);
+  const image = parts.find((p) => p.inlineData);
+  assert.ok(image, "the screenshot is attached for Gemini");
+  assert.equal(image.inlineData.mimeType, "image/png");
+  assert.equal(image.inlineData.data, PNG_B64);
+
+  const big = await deviceSetup({ handler: geminiParts([{ text: "seen" }]) });
+  const tooBig = await big.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending({ name: "device_screenshot", args: {} }),
+    deviceResult: { id: DEVICE_ID, name: "device_screenshot", ok: true, pngBase64: "A".repeat(2_000_004) },
+    messages: userMessages,
+  });
+  assert.equal(tooBig.status, 413);
+});
+
+test("device: the device round limit and round/state mismatch are refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const tooManyRounds = await t.post({ deviceTools: true, deviceRound: 9, messages: userMessages });
+  assert.equal(tooManyRounds.status, 400);
+  const missingResult = await t.post({ deviceTools: true, deviceRound: 2, messages: userMessages });
+  assert.equal(missingResult.status, 400);
+  const stateOnRoundOne = await t.post({
+    deviceTools: true,
+    devicePending: await signedPending(),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(stateOnRoundOne.status, 400);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: both tool modes in one request are refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({ deviceTools: true, enableTools: true, messages: userMessages });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /not both/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: non-owner access is refused before Gemini runs", async () => {
+  const t = await deviceSetup({ email: "stranger@example.com", handler: geminiParts([{ functionCall: { name: "device_tap", args: { x: 1, y: 2 } } }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 403);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: chat rate limiting still runs first", async () => {
+  const t = await deviceSetup({ limiter: { limit: async () => ({ success: false }) }, handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 429);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: the Composio path is unchanged by device mode", async () => {
+  // Connected-app tools still require the owner account.
+  const stranger = await deviceSetup({ email: "stranger@example.com", handler: geminiParts([{ text: "ok" }]) });
+  const denied = await stranger.post({ enableTools: true, messages: userMessages });
+  assert.equal(denied.status, 403);
+
+  // With the owner account the Composio path still runs with its own declarations.
+  // No device action is offered, and no device frame is produced.
+  const owner = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const connected = await owner.post({ enableTools: true, messages: userMessages });
+  assert.equal(connected.status, 200);
+  assert.doesNotMatch(await connected.text(), /ultron_device_request/);
+  const names = owner.seen.bodies[0].tools[0].functionDeclarations.map((d) => d.name);
+  assert.deepEqual(names, ["OPEN_PUBLIC_WEBPAGE"]);
+  assert.equal(names.some((n) => n.startsWith("device_")), false, "device tools do not leak into connected app mode");
+});
+
+// --- device signing and the Step 1.5 hardening --------------------------------
+test("device signing: same input gives the same signature, another secret gives another", async () => {
+  const action = { id: DEVICE_ID, name: "device_tap", args: { x: 5, y: 6 }, round: 1, expiresAt: 1_800_000_000_000, sub: DEVICE_SUB };
+  const first = await W.signDeviceAction(DEVICE_SECRET, action);
+  const second = await W.signDeviceAction(DEVICE_SECRET, action);
+  assert.equal(first, second);
+  assert.match(first, /^[A-Za-z0-9_-]{43}$/);
+  const other = await W.signDeviceAction(DEVICE_SECRET + "-other", action);
+  assert.notEqual(first, other);
+  await assert.rejects(() => W.signDeviceAction("short", action));
+});
+
+test("device signing: changed arguments are refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const pending = await signedPending();
+  pending.args = { x: 9, y: 9 };
+  const res = await t.post({ deviceTools: true, deviceRound: 2, devicePending: pending, deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 }, messages: userMessages });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /signature/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device signing: a changed function name is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const pending = await signedPending();
+  pending.name = "device_open_app";
+  pending.args = { packageName: "com.google.android.youtube" };
+  const res = await t.post({ deviceTools: true, deviceRound: 2, devicePending: pending, deviceResult: { id: DEVICE_ID, name: "device_open_app", ok: true, exitCode: 0 }, messages: userMessages });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /signature/i);
+});
+
+test("device signing: an expired or invalid signature is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const expired = await signedPending({ expiresAt: Date.now() - 5_000 });
+  const expiredRes = await t.post({ deviceTools: true, deviceRound: 2, devicePending: expired, deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 }, messages: userMessages });
+  assert.equal(expiredRes.status, 400);
+  assert.match((await expiredRes.json()).error.message, /expired/i);
+
+  const forged = await signedPending({ signature: "A".repeat(43) });
+  const forgedRes = await t.post({ deviceTools: true, deviceRound: 2, devicePending: forged, deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 }, messages: userMessages });
+  assert.equal(forgedRes.status, 400);
+  assert.match((await forgedRes.json()).error.message, /signature/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device signing: a missing signing secret fails closed", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages }, t.env({ ULTRON_DEVICE_SIGNING_SECRET: undefined }));
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error.message, /ULTRON_DEVICE_SIGNING_SECRET/);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device replay: device mode fails closed without the Durable Object binding", async () => {
+  const t = await deviceSetup({ replayGuard: null, handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({ deviceTools: true, messages: userMessages });
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error.message, /DEVICE_REPLAY_GUARD/);
+  assert.equal(t.seen.bodies.length, 0, "Gemini is not called without replay protection");
+});
+
+test("device replay: a Durable Object outage fails closed", async () => {
+  const down = { idFromName: name => name, get: () => ({ fetch: async () => new Response("unavailable", { status: 503 }) }) };
+  const t = await deviceSetup({ replayGuard: down, handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending(),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error.message, /unavailable/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device replay: a used action id is refused", async () => {
+  const replayGuard = makeReplayGuard();
+  const t = await deviceSetup({ replayGuard, handler: geminiParts([{ text: "ok" }]) });
+  const pending = await signedPending();
+  const body = { deviceTools: true, deviceRound: 2, devicePending: pending, deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 }, messages: userMessages };
+  const first = await t.post(body);
+  assert.equal(first.status, 200);
+  const second = await t.post(body);
+  assert.equal(second.status, 409);
+  assert.match((await second.json()).error.message, /already used/i);
+});
+
+test("device replay: two duplicate results at the same time give one success and one conflict", async () => {
+  const replayGuard = makeReplayGuard();
+  const t = await deviceSetup({ replayGuard, handler: geminiParts([{ text: "ok" }]) });
+  const pending = await signedPending();
+  const body = { deviceTools: true, deviceRound: 2, devicePending: pending, deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 }, messages: userMessages };
+  const statuses = (await Promise.all([t.post(body), t.post(body)])).map((res) => res.status).sort();
+  assert.deepEqual(statuses, [200, 409]);
+});
+
+test("device context: trail entries are marked browser-reported", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 3,
+    deviceTrail: [{ name: "device_open_app", args: { packageName: "com.google.android.youtube" }, result: { ok: true, exitCode: 0 } }],
+    devicePending: await signedPending({ round: 2 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 200);
+  const turns = t.seen.bodies[0].contents.filter((turn) => turn.parts.some((p) => p.functionResponse));
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].parts[0].functionResponse.response.source, "browser-reported");
+  assert.equal(turns[1].parts[0].functionResponse.response.source, "worker-signed");
+});
+
+test("device context: round and trail must agree", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const trail = [
+    { name: "device_tap", args: { x: 1, y: 1 }, result: { ok: true, exitCode: 0 } },
+    { name: "device_tap", args: { x: 2, y: 2 }, result: { ok: true, exitCode: 0 } },
+  ];
+  const mismatched = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    deviceTrail: trail,
+    devicePending: await signedPending(),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(mismatched.status, 400);
+  assert.match((await mismatched.json()).error.message, /round/i);
+
+  const fullTrail = Array.from({ length: 6 }, (_, index) => ({ name: "device_tap", args: { x: index, y: index }, result: { ok: true, exitCode: 0 } }));
+  const tooMany = await t.post({
+    deviceTools: true,
+    deviceRound: 8,
+    deviceTrail: fullTrail,
+    devicePending: await signedPending({ round: 7 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(tooMany.status, 400);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device context: the pending action must belong to the previous round", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 3,
+    deviceTrail: [{ name: "device_tap", args: { x: 1, y: 1 }, result: { ok: true, exitCode: 0 } }],
+    devicePending: await signedPending({ round: 1 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /round/i);
+});
+
+test("device screenshot: a non-PNG payload is refused", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const notPng = Buffer.from("not a png at all, just text").toString("base64");
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 2,
+    devicePending: await signedPending({ name: "device_screenshot", args: {} }),
+    deviceResult: { id: DEVICE_ID, name: "device_screenshot", ok: true, pngBase64: notPng },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error.message, /PNG/i);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device screenshot: an earlier screenshot says the image is not attached", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 3,
+    deviceTrail: [{ name: "device_screenshot", args: {}, result: { ok: true, pngBase64: PNG_B64 } }],
+    devicePending: await signedPending({ round: 2 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 200);
+  const turns = t.seen.bodies[0].contents.filter((turn) => turn.parts.some((p) => p.functionResponse));
+  assert.match(turns[0].parts[0].functionResponse.response.result, /not attached/i);
+  assert.equal(turns[0].parts.some((p) => p.inlineData), false);
+});
+
+test("device mode cannot be diverted to image editing", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "device answer" }]) });
+  const pngUrl = "data:image/png;base64," + PNG_B64;
+  const res = await t.post({
+    deviceTools: true,
+    messages: [{ role: "user", content: [{ type: "text", text: "edit this screenshot and open youtube" }, { type: "image_url", image_url: { url: pngUrl } }] }],
+  });
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /device answer/);
+  assert.equal(t.seen.bodies[0].tools[0].functionDeclarations.length, 4);
+});
+
+test("device: prototype property names are a clean 400, not a 502", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  for (const name of ["__proto__", "toString", "constructor"]) {
+    const pending = await signedPending({ name });
+    const res = await t.post({
+      deviceTools: true,
+      deviceRound: 2,
+      devicePending: pending,
+      deviceResult: { id: DEVICE_ID, name, ok: true, exitCode: 0 },
+      messages: userMessages,
+    });
+    assert.equal(res.status, 400, name);
+    assert.match((await res.json()).error.message, /Unknown pending device action/i, name);
+  }
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device: round 4 synthesizes text without device tools and round-4 proofs are rejected", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "Completed all three phone actions." }]) });
+  const trail = [
+    { name: "device_tap", args: { x: 1, y: 1 }, result: { ok: true, exitCode: 0 } },
+    { name: "device_tap", args: { x: 2, y: 2 }, result: { ok: true, exitCode: 0 } },
+  ];
+  const res = await t.post({
+    deviceTools: true,
+    deviceRound: 4,
+    deviceTrail: trail,
+    devicePending: await signedPending({ round: 3 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(res.status, 200);
+  const bodyText = await res.text();
+  assert.match(bodyText, /Completed all three phone actions/);
+  assert.doesNotMatch(bodyText, /ultron_device_request/);
+  assert.equal(t.seen.bodies[0].tools, undefined, "round 4 must not expose device tools to Gemini");
+
+  // Even if Gemini somehow emitted a functionCall on round 4, it must not be signed.
+  const rogue = await deviceSetup({ handler: geminiParts([{ functionCall: { name: "device_tap", args: { x: 5, y: 5 } } }]) });
+  const rogueRes = await rogue.post({
+    deviceTools: true,
+    deviceRound: 4,
+    deviceTrail: trail,
+    devicePending: await signedPending({ round: 3 }),
+    deviceResult: { id: DEVICE_ID, name: "device_tap", ok: true, exitCode: 0 },
+    messages: userMessages,
+  });
+  assert.equal(rogueRes.status, 502);
+
+  // verifyDeviceActionProof must reject round: 4.
+  const round4Proof = { id: DEVICE_ID, name: "device_tap", args: { x: 3, y: 4 }, round: 4, expiresAt: Date.now() + 60_000, sub: DEVICE_SUB };
+  round4Proof.signature = await W.signDeviceAction(DEVICE_SECRET, round4Proof);
+  assert.equal(await W.verifyDeviceActionProof({ ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET }, round4Proof), false);
+});
+
+test("device-verify uses ULTRON_DEVICE_VERIFY_LIMITER independently of chat quota", async () => {
+  const proof = { id: DEVICE_ID, name: "device_tap", args: { x: 3, y: 4 }, round: 2, expiresAt: Date.now() + 60_000, sub: DEVICE_SUB };
+  proof.signature = await W.signDeviceAction(DEVICE_SECRET, proof);
+  let verifyCalls = 0;
+  let chatUserCalls = 0;
+  const env = {
+    ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET,
+    ULTRON_DEVICE_AGENT_VERIFY_SECRET: "local-agent-verification-secret-0123456789",
+    ULTRON_DEVICE_VERIFY_LIMITER: { limit: async () => ({ success: ++verifyCalls <= 2 }) },
+    ULTRON_USER_LIMITER: { limit: async () => { chatUserCalls++; return { success: true }; } },
+    ULTRON_IP_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const call = () => W.default.fetch(new Request("https://worker.test/device/verify", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + env.ULTRON_DEVICE_AGENT_VERIFY_SECRET, "Content-Type": "application/json" },
+    body: JSON.stringify(proof),
+  }), env, { waitUntil() {} });
+  assert.equal((await call()).status, 200);
+  assert.equal((await call()).status, 200);
+  assert.equal((await call()).status, 429);
+  assert.equal(chatUserCalls, 0, "device-verify must not consume ULTRON_USER_LIMITER");
+});
+
+test("code-review skill with disconnected GitHub falls back to plain chat for owner while preserving owner check", async () => {
+  const sseBody = new ReadableStream({
+    start(ctl) {
+      ctl.enqueue(new TextEncoder().encode("data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text: "Code looks clean." }] }, finishReason: "STOP" }] }) + "\n\n"));
+      ctl.close();
+    },
+  });
+  const owner = await deviceSetup({
+    handler: () => new Response(sseBody, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+  });
+  const ok = await owner.post({
+    enableTools: true,
+    composioSessionId: "",
+    skills: [{ name: "Code Review", command: "code-review", tools: ["github.read"] }],
+    messages: [{ role: "user", content: "review this code: function add(a,b){return a+b;}" }],
+  });
+  assert.equal(ok.status, 200);
+  assert.match(await ok.text(), /Code looks clean/);
+
+  const stranger = await deviceSetup({
+    email: "stranger@example.com",
+    handler: geminiParts([{ text: "should not run" }]),
+  });
+  const denied = await stranger.post({
+    enableTools: true,
+    composioSessionId: "",
+    skills: [{ name: "Code Review", command: "code-review", tools: ["github.read"] }],
+    messages: [{ role: "user", content: "review this code" }],
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(stranger.seen.bodies.length, 0);
+});
+
+test("DeviceReplayGuard uses bounded inline cleanup and alarm pruning without full-prefix scans", async () => {
+  const records = new Map();
+  for (let i = 0; i < 80; i++) {
+    records.set(`device-action:v1:dev-00000000-0000-0000-0000-${String(i).padStart(12, "0")}`, { expiresAt: Date.now() - 1000 });
+  }
+  const listLimits = [];
+  let alarmScheduledAt = null;
+  const storage = {
+    transaction(callback) {
+      const tx = {
+        list: async ({ prefix, limit }) => {
+          listLimits.push(limit);
+          return new Map([...records].filter(([k]) => k.startsWith(prefix)).slice(0, limit));
+        },
+        get: async (key) => records.get(key),
+        put: async (key, value) => records.set(key, value),
+        delete: async (key) => records.delete(key),
+      };
+      return callback(tx);
+    },
+    setAlarm: async (ts) => { alarmScheduledAt = ts; },
+  };
+  const guard = new W.DeviceReplayGuard({ storage });
+  const freshId = "dev-99999999-2222-3333-4444-555555555555";
+  const res = await guard.fetch(new Request("https://guard.test/claim", { method: "POST", body: JSON.stringify({ id: freshId }) }));
+  assert.equal((await res.json()).fresh, true);
+  assert.deepEqual(listLimits, [64], "inline cleanup is bounded to a single 64-entry batch");
+  assert.ok(Number.isFinite(alarmScheduledAt) && alarmScheduledAt > Date.now());
+  await guard.alarm();
+  assert.equal(records.size, 1, "alarm finishes pruning remaining expired entries while keeping the fresh claim");
+  assert.equal(records.has("device-action:v1:" + freshId), true);
+});
+
+test("callGeminiJson respects a shared deadline and cancellation", async () => {
+  let fetchCalled = 0;
+  await authSetup({
+    onFetch: async () => {
+      fetchCalled++;
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }), { status: 200 });
+    },
+  });
+  const exhausted = await W.callGeminiJson(["model-a"], { contents: [] }, FAKE_KEY, W.makeHealth({}, { waitUntil() {} }), {
+    deadlineAt: Date.now() + 10, // less than MIN_ATTEMPT_MS (50ms in test harness)
+  });
+  assert.equal(exhausted.error.status, 503);
+
+  const cancelled = new AbortController();
+  cancelled.abort();
+  const aborted = await W.callGeminiJson(["model-a"], { contents: [] }, FAKE_KEY, W.makeHealth({}, { waitUntil() {} }), {
+    signal: cancelled.signal,
+  });
+  assert.equal(aborted.error.status, 499);
+  assert.equal(fetchCalled, 0);
+});
+
+test("toComposioAgentStream emits SSE keepalive comments before final completion", async () => {
+  const controller = new AbortController();
+  const delayed = new Promise((resolve) => setTimeout(() => resolve({ text: "Agent finished", model: "model-a" }), 65));
+  const stream = W.toComposioAgentStream({ promise: delayed, controller, keepaliveMs: 20 });
+  const text = await new Response(stream).text();
+  assert.match(text, /^: keepalive\n\n/);
+  assert.match(text, /Agent finished/);
+  assert.match(text, /data: \[DONE\]\n\n$/);
+});
+
+test("code-review skill with connected GitHub invokes Composio MCP and /device/verify rejects signed round-4 proofs", async () => {
+  let mcpCalled = 0;
+  const { token } = await authSetup({
+    onFetch: async (url, init) => {
+      if (url === "https://connect.composio.dev/mcp") {
+        mcpCalled++;
+        const rpc = JSON.parse(init.body);
+        if (rpc.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {} }), { status: 200, headers: { "MCP-Session-Id": "sess-mcp" } });
+        if (rpc.method === "notifications/initialized") return new Response("", { status: 202 });
+        if (rpc.method === "tools/list") {
+          return new Response(JSON.stringify({
+            jsonrpc: "2.0", id: rpc.id,
+            result: { tools: [{ name: "COMPOSIO_SEARCH_TOOLS", description: "Search", inputSchema: { type: "object", properties: {} } }] },
+          }), { status: 200 });
+        }
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "Connected review complete." }] } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error("unexpected fetch " + url);
+    },
+  });
+  const env = {
+    GOOGLE_CLIENT_ID: CLIENT_ID,
+    ULTRON_OWNER_EMAIL: "owner@example.com",
+    GEMINI_API_KEY: FAKE_KEY,
+    COMPOSIO_API_KEY: "ck_test_1234567890",
+    DEFAULT_MODEL: "model-a",
+    ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET,
+    ULTRON_DEVICE_AGENT_VERIFY_SECRET: "local-agent-verification-secret-0123456789",
+    ULTRON_USER_LIMITER: { limit: async () => ({ success: true }) },
+    ULTRON_IP_LIMITER: { limit: async () => ({ success: true }) },
+    ULTRON_DEVICE_VERIFY_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const connected = await W.default.fetch(new Request("https://worker.test/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "auto",
+      enableTools: true,
+      composioSessionId: "sess-connected",
+      skills: [{ name: "Code Review", command: "code-review", tools: ["github.read"] }],
+      messages: [{ role: "user", content: "review my repo" }],
+    }),
+  }), env, { waitUntil() {} });
+  assert.equal(connected.status, 200);
+  assert.match(await connected.text(), /Connected review complete/);
+  assert.ok(mcpCalled >= 3, "connected code-review skill must initialize Composio MCP");
+
+  const round4Proof = { id: DEVICE_ID, name: "device_tap", args: { x: 1, y: 2 }, round: 4, expiresAt: Date.now() + 60_000, sub: DEVICE_SUB };
+  round4Proof.signature = await W.signDeviceAction(DEVICE_SECRET, round4Proof);
+  const verify4 = await W.default.fetch(new Request("https://worker.test/device/verify", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + env.ULTRON_DEVICE_AGENT_VERIFY_SECRET, "Content-Type": "application/json" },
+    body: JSON.stringify(round4Proof),
+  }), env, { waitUntil() {} });
+  assert.equal(verify4.status, 403);
+});
+
+test("callGemini and fallback paths respect cancellation", async () => {
+  let fetchCount = 0;
+  await authSetup({
+    onFetch: async () => {
+      fetchCount++;
+      return okStream([sse("should not run", { finishReason: "STOP" })]);
+    },
+  });
+  const ac = new AbortController();
+  ac.abort();
+  const res = await W.callGemini(["model-a"], "{}", FAKE_KEY, W.makeHealth({}, { waitUntil() {} }), { signal: ac.signal });
+  assert.equal(res.error.status, 499);
+  assert.equal(fetchCount, 0);
 });

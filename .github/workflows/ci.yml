@@ -38,5 +38,39 @@ jobs:
         run: node --test identity.test.mjs
       - name: Run device registry tests
         run: node --test tests/device-registry.test.mjs
+      - name: Run device agent tests
+        run: node --test tests/device-agent.test.mjs
+      - name: Run device bridge tests
+        run: node --test tests/device-bridge.test.mjs
+      - name: Run device client tests
+        run: node --test tests/device-client.test.mjs
+      - name: Run device contract parity tests
+        run: node --test tests/device-contract-parity.test.mjs
+      - name: Run unified tool registry tests
+        run: node --test tests/tool-registry.test.mjs
+      - name: Run policy engine tests
+        run: node --test tests/policy-engine.test.mjs
+      - name: Run tool policy security tests
+        run: node --test tests/tool-policy-security.test.mjs
+      - name: Run unified contract parity tests
+        run: node --test tests/unified-contract-parity.test.mjs
       - name: Run memory relevance tests
         run: node --test memory.test.mjs
+  windows-issue-runner:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run issue runner tests with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+            throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)"
+          }
+          try {
+            & .\tests\issue-runner.test.ps1
+            if (-not $?) { throw 'Issue runner tests failed.' }
+          } catch {
+            Write-Error $_
+            exit 1
+          }

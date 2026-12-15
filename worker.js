@@ -12,7 +12,7 @@
 //                    gemini-flash-lite-latest)
 //   GROQ_API_KEY     optional backup provider, used when every Gemini model is busy
 //   GROQ_MODEL       model for that backup (default openai/gpt-oss-120b)
-//   GOOGLE_CLIENT_ID, ULTRON_OWNER_EMAIL, COMPOSIO_API_KEY  sign-in and owner-only routes
+//   GOOGLE_CLIENT_ID, ULTRON_OWNER_EMAIL, COMPOSIO_API_KEY, ULTRON_DEVICE_AGENT_VERIFY_SECRET
 //   BROWSE_ALLOWED_HOSTS comma-separated exact hostnames allowed by the owner-only page reader
 //
 // Routes:
@@ -28,6 +28,7 @@
 import "./skill-rules.js";
 import { applyMode, forBackupProvider } from "./modes.js";
 import { applyUltronIdentity } from "./identity.js";
+import { isReviewedComposioReadTool } from "./tool-registry.js";
 
 const DEFAULT_MODEL = "gemini-3.5-flash"; // 3.8-flash answers 503 for days at a time
 const DEFAULT_FALLBACKS = "gemini-3.6-flash,gemini-flash-lite-latest";
@@ -65,6 +66,58 @@ const BASELINE_SKILL_TOOLS = ["web.read", "github.read"];
 const SKILL_MARKER = "<<<SKILL";
 const MAX_SKILLS_PER_REQUEST = 8;
 
+// ---------- device tools ----------
+// These four actions run in the browser, on the user's local device agent. The Worker
+// only turns them into Gemini function calls and checks the results. It never opens a
+// localhost connection, and it never holds a device token, ADB path, or phone serial.
+const MAX_DEVICE_ROUNDS = 4; // up to 3 actions in rounds 1-3, plus round 4 for final text synthesis
+const MAX_DEVICE_ACTIONS = MAX_DEVICE_ROUNDS - 1;
+const MAX_DEVICE_TRAIL = 6; // earlier actions replayed as context in one turn
+const MAX_SCREENSHOT_BASE64 = 2_000_000; // about 1.5 MB of PNG; the agent caps its own output
+export const DEVICE_COORD_MAX = 10_000;
+export const DEVICE_SWIPE_MS = Object.freeze({ min: 50, max: 3_000 });
+export const DEVICE_PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]{0,40}(\.[A-Za-z0-9_]{1,40}){1,6}$/;
+const DEVICE_ID_RE = /^dev-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const DEVICE_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const DEVICE_PNG_MAGIC = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const DEVICE_SIGNATURE_VERSION = "v1";
+const DEVICE_REQUEST_TTL_MS = 10 * 60 * 1000; // a pending action must come back within 10 minutes
+const DEVICE_CLOCK_SKEW_MS = 30 * 1000;
+const DEVICE_SIGNING_SECRET_MIN = 32;
+const DEVICE_REPLAY_PREFIX = "device-action:v1:";
+const DEVICE_REPLAY_TTL_SECONDS = 900; // the same window as the signature
+const deviceOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+// Only a real own action name counts. "__proto__" and "toString" must not match.
+function deviceSpec(name) {
+  return typeof name === "string" && deviceOwn(DEVICE_ACTION_SPECS, name) ? DEVICE_ACTION_SPECS[name] : null;
+}
+// The same four actions and limits as device-bridge.js. This copy has no Node APIs,
+// because this file has no Buffer and no child_process. The local agent stays the
+// real gate: it re-checks every name and value before adb runs.
+export const DEVICE_ACTION_SPECS = Object.freeze({
+  device_open_app: Object.freeze({ description: "Open an installed Android app by its package name.", risk: "control", params: Object.freeze({ packageName: "package" }) }),
+  device_screenshot: Object.freeze({ description: "Take one screenshot of the phone screen.", risk: "read", params: Object.freeze({}) }),
+  device_tap: Object.freeze({ description: "Tap one point on the phone screen.", risk: "control", params: Object.freeze({ x: "coord", y: "coord" }) }),
+  device_swipe: Object.freeze({ description: "Swipe from one point to another over a set time.", risk: "control", params: Object.freeze({ x1: "coord", y1: "coord", x2: "coord", y2: "coord", durationMs: "duration" }) }),
+});
+const DEVICE_ACTION_NAMES = Object.freeze(Object.keys(DEVICE_ACTION_SPECS));
+export const DEVICE_TOOL_DECLARATIONS = Object.freeze(DEVICE_ACTION_NAMES.map((name) => {
+  const spec = DEVICE_ACTION_SPECS[name];
+  const properties = {};
+  for (const [key, kind] of Object.entries(spec.params)) {
+    properties[key] = kind === "package"
+      ? { type: "STRING", description: "Android package name, for example com.google.android.youtube" }
+      : kind === "coord"
+        ? { type: "INTEGER", description: "Screen coordinate in pixels" }
+        : { type: "INTEGER", description: "Swipe time in milliseconds (50 to 3000)" };
+  }
+  return Object.freeze({
+    name,
+    description: spec.description,
+    parameters: Object.freeze({ type: "OBJECT", properties: Object.freeze(properties), required: Object.freeze(Object.keys(spec.params)) }),
+  });
+}));
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -76,6 +129,39 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
 
     const path = url.pathname.replace(/\/+$/, "");
+
+    // The local agent authenticates with its own shared secret over HTTPS. The
+    // browser never receives that credential or a trusted verification boolean.
+    if (request.method === "POST" && path === "/device/verify") {
+      const expected = typeof env.ULTRON_DEVICE_AGENT_VERIFY_SECRET === "string" ? env.ULTRON_DEVICE_AGENT_VERIFY_SECRET : "";
+      const authorization = request.headers.get("Authorization") || "";
+      const provided = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      if (expected.length < DEVICE_SIGNING_SECRET_MIN) return fail(503, "Local device verification is not configured on this Worker.");
+      if (!signaturesMatch(provided, expected)) return fail(401, "Local device verification authentication failed.");
+      const verifyLimited = await enforceEndpointRateLimit(
+        request,
+        env,
+        "device-verify",
+        "local-agent",
+        fail,
+        "Too many local device verification requests.",
+        { userLimiter: env.ULTRON_DEVICE_VERIFY_LIMITER || env.ULTRON_USER_LIMITER }
+      );
+      if (verifyLimited) return verifyLimited;
+      let proof;
+      try {
+        const raw = await readStreamTextLimited(request.body, 16_384);
+        proof = JSON.parse(raw || "{}");
+      } catch (error) {
+        return fail(error && error.code === "PAYLOAD_TOO_LARGE" ? 413 : 400, "Device action proof must be valid bounded JSON.");
+      }
+      try {
+        if (!(await verifyDeviceActionProof(env, proof))) return fail(403, "The Worker did not sign this device action.");
+        return reply({ verified: true });
+      } catch {
+        return fail(503, "Worker device signature verification is unavailable.");
+      }
+    }
 
     // Public-page reader used by browser-oriented custom skills.
     if (request.method === "POST" && path === "/browse") {
@@ -326,6 +412,41 @@ export default {
     const geminiBody = buildGeminiBody(input);
     if (!geminiBody.contents.length) return fail(400, "No user or assistant messages were provided.");
 
+    // Device tools run on the browser side. This branch must run before the image
+    // routes, so an attached image or an "edit" word cannot divert a device turn.
+    // The Worker never contacts the local agent, but the mode stays owner-only and
+    // keeps the Google sign-in, chat rate limits and body limits above.
+    if (input.deviceTools === true && input.enableTools === true) {
+      return fail(400, "Turn on device tools or connected app tools in one request, not both.");
+    }
+    if (input.deviceTools === true) {
+      if (!isUltronOwner(googleIdentity, env)) {
+        return fail(env.ULTRON_OWNER_EMAIL ? 403 : 503, env.ULTRON_OWNER_EMAIL ? "Device tools are restricted to the ULTRON owner account." : "Owner access is not configured. Add the ULTRON_OWNER_EMAIL Worker secret.");
+      }
+      if (typeof env.ULTRON_DEVICE_SIGNING_SECRET !== "string" || env.ULTRON_DEVICE_SIGNING_SECRET.length < DEVICE_SIGNING_SECRET_MIN) {
+        return fail(503, "Device tools are not configured. Add ULTRON_DEVICE_SIGNING_SECRET with 32 or more characters in Cloudflare Worker secrets, then redeploy.");
+      }
+      // Replay protection is required for device mode. Without KV it fails closed
+      // instead of accepting every signed result as fresh.
+      if (!env.DEVICE_REPLAY_GUARD || typeof env.DEVICE_REPLAY_GUARD.idFromName !== "function" || typeof env.DEVICE_REPLAY_GUARD.get !== "function") {
+        return fail(503, "Device tools need the DEVICE_REPLAY_GUARD Durable Object binding for atomic replay protection.");
+      }
+      try {
+        const deviceReply = await runDeviceToolAgent(input, model, env, ctx, googleIdentity.sub);
+        const headers = {
+          ...cors.headers,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+          "X-ULTRON-Model": PUBLIC_MODEL_ID,
+        };
+        if (deviceReply.kind === "device") return new Response(toDeviceRequestStream(deviceReply.request), { headers });
+        return new Response(toStaticOpenAIStream(deviceReply.text, deviceReply.model), { headers });
+      } catch (error) {
+        return fail(Number(error && error.status) || 502, error && error.message ? error.message : "Device tool request failed.");
+      }
+    }
+
     // Image edits use FLUX.2 Klein 4B when the latest user turn includes image
     // attachments and an editing instruction. Text-only image generation remains Schnell.
     const imageEditRequest = detectImageEditRequest(input.messages);
@@ -389,31 +510,72 @@ export default {
       if (!isUltronOwner(googleIdentity, env)) {
         return fail(env.ULTRON_OWNER_EMAIL ? 403 : 503, env.ULTRON_OWNER_EMAIL ? "Connected app tools are restricted to the ULTRON owner account." : "Owner access is not configured. Add the ULTRON_OWNER_EMAIL Worker secret.");
       }
-      try {
-        const agentReply = await runComposioToolAgent(input, model, env, skillAccess, ctx);
-        return new Response(toStaticOpenAIStream(agentReply.text, agentReply.model), {
+      const hasComposioSession = Boolean(String(input.composioSessionId || "").trim());
+      const onlyDisconnectedGithubSkill = !hasComposioSession
+        && skillAccess && skillAccess.present
+        && skillAccess.tools.includes("github.read")
+        && !skillAccess.tools.includes("web.read");
+      if (!onlyDisconnectedGithubSkill) {
+        const controller = new AbortController();
+        const onReqAbort = () => controller.abort();
+        if (request.signal) {
+          if (request.signal.aborted) controller.abort();
+          else request.signal.addEventListener("abort", onReqAbort, { once: true });
+        }
+        const cleanupReq = () => {
+          if (request.signal) request.signal.removeEventListener("abort", onReqAbort);
+        };
+        const agentPromise = runComposioToolAgent(input, model, env, skillAccess, ctx, {
+          deadlineAt: Date.now() + TOTAL_BUDGET_MS,
+          signal: controller.signal,
+        });
+        let handoffTimer;
+        const raced = await Promise.race([
+          agentPromise.then((replyResult) => ({ kind: "done", reply: replyResult }), (error) => ({ kind: "error", error })),
+          new Promise((resolve) => {
+            handoffTimer = setTimeout(() => resolve({ kind: "stream" }), 2_000);
+          }),
+        ]);
+        clearTimeout(handoffTimer);
+        if (raced.kind === "done") {
+          cleanupReq();
+          return new Response(toStaticOpenAIStream(raced.reply.text, raced.reply.model), {
+            headers: { ...cors.headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-ULTRON-Model": PUBLIC_MODEL_ID },
+          });
+        }
+        if (raced.kind === "error") {
+          cleanupReq();
+          return fail(502, raced.error && raced.error.message ? raced.error.message : "Connected tool execution failed.");
+        }
+        return new Response(toComposioAgentStream({ promise: agentPromise, controller, cleanupReq }), {
           headers: { ...cors.headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-ULTRON-Model": PUBLIC_MODEL_ID },
         });
-      } catch (error) {
-        return fail(502, error.message || "Connected tool execution failed.");
       }
     }
 
     const chain = buildModelChain(model, env);
     const chatStarted = Date.now();
     logWorkerEvent("chat.started", { route, modelCount: chain.length });
-    const result = await callGemini(chain, JSON.stringify(geminiBody), env.GEMINI_API_KEY, makeHealth(env, ctx));
+    const result = await callGemini(chain, JSON.stringify(geminiBody), env.GEMINI_API_KEY, makeHealth(env, ctx), {
+      deadlineAt: chatStarted + TOTAL_BUDGET_MS,
+      signal: request.signal,
+    });
     if (result.error) {
+      if (Number(result.error.status) === 499) {
+        return fail(499, result.error.message || "Request cancelled.");
+      }
       logWorkerEvent("chat.gemini_failed", { route, status: Number(result.error.status) || 502, latencyMs: Date.now() - chatStarted });
       // Use the independent provider only for upstream availability failures.
       // callGemini normalizes exhausted regional-routing 400s into a 503 busy
       // error, so those failures also reach this provider fallback.
       if ([429, 500, 502, 503, 504].includes(Number(result.error.status))) {
-        const backupMs = Math.min(22_000, Math.max(4_000, CLIENT_DEADLINE_MS - (Date.now() - chatStarted)));
+        const deadlineAt = chatStarted + CLIENT_DEADLINE_MS;
         const backupInput = forBackupProvider(input, activeMode);
         let groqFailure = "";
-        if (env.GROQ_API_KEY) {
-          const backup = await callGroqFallback(backupInput, env, backupMs);
+        const groqRemaining = deadlineAt - Date.now();
+        if (env.GROQ_API_KEY && groqRemaining >= MIN_ATTEMPT_MS) {
+          const groqTimeoutMs = Math.min(22_000, groqRemaining);
+          const backup = await callGroqFallback(backupInput, env, groqTimeoutMs, { signal: request.signal });
           if (backup.res) {
             logWorkerEvent("chat.completed", { route, provider: "groq", model: backup.model, latencyMs: Date.now() - chatStarted, fallback: true });
             return new Response(toPublicOpenAIStream(backup.res.body), {
@@ -428,10 +590,15 @@ export default {
               },
             });
           }
+          if (backup.status === 499) return fail(499, backup.message || "Request cancelled.");
           groqFailure = backup.message || "unknown error";
           console.warn("[ultron] Groq fallback failed: " + redact(groqFailure).slice(0, 180));
         }
-        const cloudflare = await callCloudflareFallback(backupInput, env, backupMs);
+        const cfRemaining = deadlineAt - Date.now();
+        const cloudflare = cfRemaining >= MIN_ATTEMPT_MS
+          ? await callCloudflareFallback(backupInput, env, Math.min(22_000, cfRemaining), { signal: request.signal })
+          : { message: "Request time budget exhausted before Cloudflare AI fallback." };
+        if (cloudflare.status === 499) return fail(499, cloudflare.message || "Request cancelled.");
         if (cloudflare.text) {
           logWorkerEvent("chat.completed", { route, provider: "cloudflare-ai", model: cloudflare.model, latencyMs: Date.now() - chatStarted, fallback: true });
           return new Response(toStaticOpenAIStream(cloudflare.text, cloudflare.model), {
@@ -526,10 +693,12 @@ function guardSkillPrompt(messages, manifest) {
 }
 
 /* ---------- skill tool execution ---------- */
-async function createComposioMcpClient(apiKey) {
+async function createComposioMcpClient(apiKey, options = {}) {
   const endpoint = "https://connect.composio.dev/mcp";
   const state = { sessionId: "", requestId: 0 };
   const send = async (method, params, notification = false) => {
+    const remaining = Number.isFinite(options.deadlineAt) ? options.deadlineAt - Date.now() : 20_000;
+    if (remaining < 1_000) throw new Error("Connected tool request ran out of time.");
     const payload = { jsonrpc: "2.0", ...(notification ? {} : { id: ++state.requestId }), method, ...(params === undefined ? {} : { params }) };
     const headers = {
       "Content-Type": "application/json",
@@ -538,12 +707,23 @@ async function createComposioMcpClient(apiKey) {
       "MCP-Protocol-Version": "2025-03-26",
       ...(state.sessionId ? { "MCP-Session-Id": state.sessionId } : {}),
     };
-    const response = await fetch(endpoint, {
-      method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000),
-    });
+    const scoped = scopedSignal(Math.min(20_000, remaining), options.signal);
+    let response;
+    let raw = "";
+    try {
+      response = await fetch(endpoint, {
+        method: "POST", headers, body: JSON.stringify(payload), signal: scoped.signal,
+      });
+      raw = await response.text();
+    } catch (error) {
+      if (scoped.aborted() || (options.signal && options.signal.aborted)) throw new Error("Request cancelled.");
+      if (scoped.timedOut()) throw new Error("Connected tool request ran out of time.");
+      throw error;
+    } finally {
+      scoped.cleanup();
+    }
     const returnedSession = response.headers.get("MCP-Session-Id");
     if (returnedSession) state.sessionId = returnedSession;
-    const raw = await response.text();
     if (!response.ok) {
       let detail = raw.slice(0, 500);
       try { const parsed = JSON.parse(raw); detail = parsed.message || parsed.error?.message || detail; } catch {}
@@ -615,6 +795,86 @@ function findComposioField(value, names, depth = 0) {
   return null;
 }
 
+function validateMcpArguments(schema, args) {
+  let encoded;
+  try { encoded = JSON.stringify(args); } catch { throw new Error("Tool arguments are not valid JSON."); }
+  if (encoded.length > 64_000) throw new Error("Tool arguments exceed the allowed size.");
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be a JSON object.");
+  validateMcpValue(schema, args, 0);
+}
+
+function validateMcpValue(schema, value, depth) {
+  const annotationKeys = new Set(["$schema", "$id", "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly"]);
+  const supported = new Set(["type", "properties", "required", "additionalProperties", "items", "enum", "const", "minLength", "maxLength", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "allOf", "anyOf", "oneOf"]);
+  if (depth > 12 || !schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("The connected tool has an invalid or overly complex argument schema.");
+  if (Object.keys(schema).some(key => !supported.has(key) && !annotationKeys.has(key))) throw new Error("The connected tool schema uses an unsupported validation rule.");
+  if (schema.allOf && (!Array.isArray(schema.allOf) || !schema.allOf.length)) throw new Error("The connected tool schema is invalid.");
+  if (Array.isArray(schema.allOf)) for (const sub of schema.allOf) validateMcpValue(sub, value, depth + 1);
+  for (const [keyword, expected] of [["anyOf", 1], ["oneOf", 1]]) {
+    if (schema[keyword] === undefined) continue;
+    if (!Array.isArray(schema[keyword]) || !schema[keyword].length) throw new Error("The connected tool schema is invalid.");
+    let matches = 0;
+    for (const sub of schema[keyword]) { try { validateMcpValue(sub, value, depth + 1); matches++; } catch {} }
+    if (keyword === "anyOf" ? matches < expected : matches !== 1) throw new Error("Tool arguments do not match the connected tool schema.");
+  }
+  const actual = value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" ? (Number.isInteger(value) ? "integer" : "number") : typeof value;
+  const types = schema.type === undefined ? [] : Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (types.some(type => !["object", "array", "string", "integer", "number", "boolean", "null"].includes(type))) throw new Error("The connected tool schema uses an unsupported type.");
+  if (types.length && !types.some(type => type === actual || (type === "number" && actual === "integer"))) throw new Error("Tool arguments do not match the connected tool schema.");
+  if (schema.enum && (!Array.isArray(schema.enum) || !schema.enum.some(item => JSON.stringify(item) === JSON.stringify(value)))) throw new Error("Tool arguments contain a value outside the connected tool schema.");
+  if (Object.prototype.hasOwnProperty.call(schema, "const") && JSON.stringify(schema.const) !== JSON.stringify(value)) throw new Error("Tool arguments contain a value outside the connected tool schema.");
+
+  if (actual === "object") {
+    const properties = schema.properties || {};
+    if (!properties || typeof properties !== "object" || Array.isArray(properties)) throw new Error("The connected tool schema is invalid.");
+    if (Array.isArray(schema.required) && schema.required.some(key => typeof key !== "string" || !Object.prototype.hasOwnProperty.call(value, key))) throw new Error("Tool arguments are missing a required field.");
+    const keys = Object.keys(value);
+    if (Number.isFinite(schema.minProperties) && keys.length < schema.minProperties || Number.isFinite(schema.maxProperties) && keys.length > schema.maxProperties) throw new Error("Tool arguments do not match the connected tool schema.");
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(properties, key)) validateMcpValue(properties[key], value[key], depth + 1);
+      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") validateMcpValue(schema.additionalProperties, value[key], depth + 1);
+      else if (schema.additionalProperties !== true) throw new Error("Tool arguments contain an unsupported field.");
+    }
+  }
+  if (actual === "array") {
+    if (!schema.items || typeof schema.items !== "object" || Array.isArray(schema.items)) throw new Error("The connected tool schema has no supported items schema.");
+    if (value.length > 100 || Number.isFinite(schema.minItems) && value.length < schema.minItems || Number.isFinite(schema.maxItems) && value.length > schema.maxItems) throw new Error("Tool arguments do not match the connected tool schema.");
+    if (schema.uniqueItems && new Set(value.map(item => JSON.stringify(item))).size !== value.length) throw new Error("Tool arguments contain duplicate items.");
+    for (const item of value) validateMcpValue(schema.items, item, depth + 1);
+  }
+  if (actual === "string") {
+    const length = [...value].length;
+    if (Number.isFinite(schema.minLength) && length < schema.minLength || Number.isFinite(schema.maxLength) && length > schema.maxLength) throw new Error("Tool arguments do not match the connected tool schema.");
+    if (schema.pattern !== undefined) {
+      if (typeof schema.pattern !== "string" || schema.pattern.length > 256) throw new Error("The connected tool schema has an unsupported pattern.");
+      let pattern;
+      try { pattern = new RegExp(schema.pattern); } catch { throw new Error("The connected tool schema has an invalid pattern."); }
+      if (!pattern.test(value)) throw new Error("Tool arguments do not match the connected tool schema.");
+    }
+    if (schema.format && schema.format !== "uri" && schema.format !== "email" && schema.format !== "uuid" && schema.format !== "date-time") throw new Error("The connected tool schema uses an unsupported format.");
+    if (schema.format === "uri" && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s]+$/.test(value) || schema.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || schema.format === "uuid" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) || schema.format === "date-time" && !Number.isFinite(Date.parse(value))) throw new Error("Tool arguments do not match the connected tool schema.");
+  }
+  if (actual === "number" || actual === "integer") {
+    if (Number.isFinite(schema.minimum) && value < schema.minimum || Number.isFinite(schema.maximum) && value > schema.maximum || Number.isFinite(schema.exclusiveMinimum) && value <= schema.exclusiveMinimum || Number.isFinite(schema.exclusiveMaximum) && value >= schema.exclusiveMaximum) throw new Error("Tool arguments do not match the connected tool schema.");
+  }
+}
+
+function collectComposioToolSchemas(value, schemas = new Map(), depth = 0) {
+  if (!value || typeof value !== "object" || depth > 10) return schemas;
+  if (Array.isArray(value)) {
+    for (const item of value) collectComposioToolSchemas(item, schemas, depth + 1);
+    return schemas;
+  }
+  const slug = value.tool_slug || value.toolSlug || value.slug;
+  const schema = value.input_schema || value.inputSchema || value.inputSchemaJson || value.parameters;
+  if (isReviewedComposioReadTool(slug) && schema && typeof schema === "object" && !Array.isArray(schema)) schemas.set(slug, schema);
+  for (const child of Object.values(value)) collectComposioToolSchemas(child, schemas, depth + 1);
+  if (typeof value.text === "string" && depth < 3) {
+    try { collectComposioToolSchemas(JSON.parse(value.text), schemas, depth + 1); } catch {}
+  }
+  return schemas;
+}
+
 function composioMcpSchema(schema, depth = 0) {
   if (!schema || typeof schema !== "object" || depth > 6) return { type: "STRING" };
   const rawType = Array.isArray(schema.type) ? schema.type.find(type => type !== "null") : schema.type;
@@ -633,8 +893,8 @@ function composioMcpSchema(schema, depth = 0) {
   return output;
 }
 
-async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx) {
-  const hasComposio = Boolean(input.composioSessionId);
+async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx, options = {}) {
+  const hasComposio = Boolean(String(input.composioSessionId || "").trim());
   const allowedTools = skillAccess && skillAccess.present
     ? new Set(skillAccess.tools)
     : new Set(BASELINE_SKILL_TOOLS);
@@ -642,15 +902,19 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
   if (hasComposio && !env.COMPOSIO_API_KEY) throw new Error("Add the Composio Consumer API key as COMPOSIO_API_KEY in Cloudflare Worker secrets.");
   if (!hasComposio && allowedTools.has("github.read") && !allowedTools.has("web.read")) throw new Error("Connect GitHub in Settings before using GitHub tools.");
 
-  const mcp = hasComposio ? await createComposioMcpClient(env.COMPOSIO_API_KEY) : null;
+  const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : Date.now() + TOTAL_BUDGET_MS;
+  const signal = options.signal;
+  const mcp = hasComposio ? await createComposioMcpClient(env.COMPOSIO_API_KEY, { deadlineAt, signal }) : null;
   const available = mcp ? await mcp.listTools() : [];
+  const toolSchemas = new Map(available.filter(tool => tool && typeof tool.name === "string" && tool.inputSchema && typeof tool.inputSchema === "object" && !Array.isArray(tool.inputSchema)).map(tool => [tool.name, tool.inputSchema]));
+  const remoteToolSchemas = new Map();
   const safeMetaTools = new Set(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MULTI_EXECUTE_TOOL"]);
   const declarations = available
-    .filter(tool => tool && safeMetaTools.has(tool.name))
+    .filter(tool => tool && safeMetaTools.has(tool.name) && toolSchemas.has(tool.name))
     .map(tool => ({
       name: tool.name,
       description: String(tool.description || tool.name).slice(0, 900),
-      parameters: composioMcpSchema(tool.inputSchema || { type: "object", properties: {} }),
+      parameters: composioMcpSchema(toolSchemas.get(tool.name)),
     }));
   if (allowedTools.has("web.read")) {
     declarations.push({
@@ -672,7 +936,9 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
   const health = makeHealth(env, ctx);
   let model = chain[0], finalText = "", searchSessionId = "";
   for (let round = 0; round < 5; round++) {
-    const generated = await callGeminiJson(chain, body, env.GEMINI_API_KEY, health);
+    if (signal && signal.aborted) throw new Error("Request cancelled.");
+    if (deadlineAt - Date.now() < MIN_ATTEMPT_MS) throw new Error("Connected tool execution ran out of time.");
+    const generated = await callGeminiJson(chain, body, env.GEMINI_API_KEY, health, { deadlineAt, signal });
     if (generated.error) throw new Error(generated.error.message);
     model = generated.model;
     const candidate = generated.data.candidates?.[0];
@@ -682,15 +948,20 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
     body.contents.push(candidate.content);
     for (const part of calls) {
       const call = part.functionCall, name = String(call.name || "");
-      const args = call.args && typeof call.args === "object" ? { ...call.args } : {};
+      const args = call.args && typeof call.args === "object" && !Array.isArray(call.args) ? { ...call.args } : null;
       let result;
       try {
         if (name === "OPEN_PUBLIC_WEBPAGE") {
           if (!allowedTools.has("web.read")) throw new Error("web.read is not granted to the active skills.");
-          result = await readPublicPageForAgent(String(args.url || ""), env);
+          if (!args) throw new Error("Tool arguments must be a JSON object.");
+          result = await readPublicPageForAgent(String(args.url || ""), env, { deadlineAt, signal });
         } else {
           if (!safeMetaTools.has(name)) throw new Error("This Composio action is not enabled in ULTRON.");
           if (!mcp) throw new Error("Connect GitHub in Settings before using Composio tools.");
+          if (!args) throw new Error("Tool arguments must be a JSON object.");
+          const schema = toolSchemas.get(name);
+          if (!schema) throw new Error("The connected tool did not provide an argument schema.");
+          validateMcpArguments(schema, args);
           if (name === "COMPOSIO_SEARCH_TOOLS") {
             const queries = Array.isArray(args.queries) ? args.queries : [];
             args.queries = queries.map(query => ({
@@ -703,17 +974,24 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
             if (searchSessionId) args.session_id = searchSessionId;
           }
           if (name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-            if (!Array.isArray(args.tools) || !args.tools.length) throw new Error("No GitHub read tools were supplied.");
-            const readOnlyPattern = /^GITHUB_(?:GET|LIST|SEARCH|FETCH|READ|FIND|VIEW|CHECK|LOOKUP|DOWNLOAD|DESCRIBE|INSPECT)(?:_|$)/i;
+            if (!Array.isArray(args.tools) || !args.tools.length || args.tools.length > 50) throw new Error("No valid GitHub read tools were supplied.");
             for (const item of args.tools) {
-              if (!item || !readOnlyPattern.test(String(item.tool_slug || ""))) {
-                throw new Error("ULTRON currently permits GitHub read-only tools only. This requested action was blocked.");
-              }
+              if (!item || typeof item !== "object" || Array.isArray(item) || Object.keys(item).some(key => key !== "tool_slug" && key !== "arguments")) throw new Error("A Composio tool call contains malformed or unexpected fields.");
+              const slug = item.tool_slug;
+              if (!isReviewedComposioReadTool(slug)) throw new Error("This Composio tool is not in ULTRON's reviewed GitHub read-only allowlist.");
+              const targetSchema = remoteToolSchemas.get(slug);
+              if (!targetSchema) throw new Error("Fetch the trusted input schema for every GitHub tool before execution.");
+              validateMcpArguments(targetSchema, item.arguments);
             }
           }
           result = await mcp.callTool(name, args);
           if (name === "COMPOSIO_SEARCH_TOOLS") {
             searchSessionId = findComposioField(result, ["session_id", "sessionId"]) || searchSessionId;
+          }
+          if (name === "COMPOSIO_GET_TOOL_SCHEMAS") {
+            const found = collectComposioToolSchemas(result);
+            for (const [slug, targetSchema] of found) remoteToolSchemas.set(slug, targetSchema);
+            if (!found.size) throw new Error("Composio returned no trusted schemas for reviewed GitHub tools.");
           }
         }
       } catch (error) { result = { error: error.message || "Tool execution failed." }; }
@@ -721,7 +999,9 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
     }
   }
   if (!finalText) {
-    const last = await callGeminiJson(chain, { ...body, tools: undefined }, env.GEMINI_API_KEY, health);
+    if (signal && signal.aborted) throw new Error("Request cancelled.");
+    if (deadlineAt - Date.now() < MIN_ATTEMPT_MS) throw new Error("Connected tool execution ran out of time.");
+    const last = await callGeminiJson(chain, { ...body, tools: undefined }, env.GEMINI_API_KEY, health, { deadlineAt, signal });
     if (last.error) throw new Error(last.error.message);
     model = last.model;
     finalText = (last.data.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
@@ -729,18 +1009,476 @@ async function runComposioToolAgent(input, requestedModel, env, skillAccess, ctx
   if (!finalText.trim()) throw new Error("The model completed tool calls but returned no final text.");
   return { text: finalText, model };
 }
-async function callGeminiJson(chain, body, apiKey, health) {
+// A bad device request from the browser. The status goes straight to the caller.
+class DeviceRequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = "DeviceRequestError";
+    this.status = status;
+  }
+}
+
+// Checks one device call and returns a clean copy of the arguments.
+function validateDeviceArguments(name, args) {
+  const spec = deviceSpec(name);
+  if (!spec) throw new DeviceRequestError(400, "Unknown device action.");
+  const raw = args === undefined || args === null ? {} : args;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new DeviceRequestError(400, "Device action arguments must be an object.");
+  for (const key of Object.keys(raw)) {
+    if (!Object.prototype.hasOwnProperty.call(spec.params, key)) throw new DeviceRequestError(400, "Unexpected device action argument: " + key);
+  }
+  const clean = {};
+  for (const [key, kind] of Object.entries(spec.params)) {
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) throw new DeviceRequestError(400, "Missing device action argument: " + key);
+    const value = raw[key];
+    if (kind === "package") {
+      if (typeof value !== "string" || !DEVICE_PACKAGE_RE.test(value)) throw new DeviceRequestError(400, "Invalid device action argument: " + key);
+      clean[key] = value;
+      continue;
+    }
+    const min = kind === "duration" ? DEVICE_SWIPE_MS.min : 0;
+    const max = kind === "duration" ? DEVICE_SWIPE_MS.max : DEVICE_COORD_MAX;
+    if (!Number.isInteger(value) || value < min || value > max) throw new DeviceRequestError(400, "Invalid device action argument: " + key);
+    clean[key] = value;
+  }
+  return clean;
+}
+
+// Rebuilds a small, known result. Device output is untrusted, so only these fields pass.
+function validateDeviceResult(name, result) {
+  if (!deviceSpec(name)) throw new DeviceRequestError(400, "Unknown device action in result.");
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw new DeviceRequestError(400, "A device result must be an object.");
+  // id and name are checked by readDeviceContext; a trail entry may omit them.
+  const allowed = ["id", "name", ...(name === "device_screenshot" ? ["ok", "pngBase64"] : ["ok", "exitCode", "error"])];
+  for (const key of Object.keys(result)) {
+    if (!allowed.includes(key)) throw new DeviceRequestError(400, "Unexpected field in device result: " + key);
+  }
+  if (result.ok === false) {
+    const message = typeof result.error === "string" ? result.error.slice(0, 300) : "Device action failed.";
+    return { ok: false, error: message };
+  }
+  if (result.ok !== true) throw new DeviceRequestError(400, "A device result must report ok.");
+  if (name === "device_screenshot") {
+    const png = result.pngBase64;
+    if (typeof png !== "string" || png.length < 16 || png.length % 4 !== 0 || !DEVICE_BASE64_RE.test(png)) {
+      throw new DeviceRequestError(400, "Screenshot data is not valid base64.");
+    }
+    if (png.length > MAX_SCREENSHOT_BASE64) throw new DeviceRequestError(413, "Screenshot is too large. Send a smaller image.");
+    // Base64 alone is not enough: the bytes must start with the PNG signature.
+    if (!isPngBase64(png)) throw new DeviceRequestError(400, "Screenshot data is not a PNG image.");
+    return { ok: true, pngBase64: png };
+  }
+  if (!Number.isInteger(result.exitCode) || result.exitCode !== 0) throw new DeviceRequestError(400, "A device result must report exit code 0.");
+  return { ok: true, exitCode: 0 };
+}
+
+// ---------- device request signing ----------
+// The frame is signed with HMAC-SHA256 over a canonical string, so the browser cannot
+// change the action, its arguments, the round, the owner or the expiry. The secret is a
+// Worker secret and never reaches the browser. Only the pending result is signed; earlier
+// trail entries are browser-reported and are labelled that way in the Gemini context.
+function canonicalDeviceArgs(name, args) {
+  const spec = deviceSpec(name);
+  const ordered = {};
+  if (spec) for (const key of Object.keys(spec.params)) ordered[key] = args[key];
+  return JSON.stringify(ordered);
+}
+
+export function deviceSignatureInput(action) {
+  const value = action && typeof action === "object" ? action : {};
+  const args = value.args && typeof value.args === "object" ? value.args : {};
+  return [
+    "ultron-device",
+    DEVICE_SIGNATURE_VERSION,
+    String(value.id || ""),
+    String(value.name || ""),
+    canonicalDeviceArgs(value.name, args),
+    String(value.round === undefined ? "" : value.round),
+    String(value.expiresAt === undefined ? "" : value.expiresAt),
+    String(value.sub || ""),
+  ].join("\n");
+}
+
+function toBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// Signs one device request. Exported for tests; not reachable over HTTP.
+export async function signDeviceAction(secret, action) {
+  if (typeof secret !== "string" || secret.length < DEVICE_SIGNING_SECRET_MIN) {
+    throw new Error("A device signing secret of at least " + DEVICE_SIGNING_SECRET_MIN + " characters is required.");
+  }
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(deviceSignatureInput(action)));
+  return toBase64Url(new Uint8Array(signature));
+}
+
+// Verifies the complete proof sent by the local agent. This endpoint never signs
+// input and returns only a boolean after authenticating the local agent.
+async function verifyDeviceActionProof(env, proof) {
+  if (!proof || typeof proof !== "object" || Array.isArray(proof)) return false;
+  const allowed = new Set(["id", "name", "args", "round", "expiresAt", "sub", "signature"]);
+  if (Object.keys(proof).some(key => !allowed.has(key))) return false;
+  if (typeof proof.id !== "string" || !DEVICE_ID_RE.test(proof.id)) return false;
+  if (typeof proof.name !== "string" || !deviceSpec(proof.name)) return false;
+  let args;
+  try { args = validateDeviceArguments(proof.name, proof.args); } catch { return false; }
+  if (!Number.isInteger(proof.round) || proof.round < 1 || proof.round > MAX_DEVICE_ACTIONS) return false;
+  if (!Number.isInteger(proof.expiresAt) || proof.expiresAt < Date.now() || proof.expiresAt > Date.now() + DEVICE_REQUEST_TTL_MS + DEVICE_CLOCK_SKEW_MS) return false;
+  if (typeof proof.sub !== "string" || !proof.sub || proof.sub.length > 255) return false;
+  if (typeof proof.signature !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(proof.signature)) return false;
+  const secret = env && env.ULTRON_DEVICE_SIGNING_SECRET;
+  if (typeof secret !== "string" || secret.length < DEVICE_SIGNING_SECRET_MIN) throw new Error("Device signature service unavailable.");
+  const expected = await signDeviceAction(secret, { id: proof.id, name: proof.name, args, round: proof.round, expiresAt: proof.expiresAt, sub: proof.sub });
+  return signaturesMatch(proof.signature, expected);
+}
+
+// Constant-time compare for base64url signatures.
+function signaturesMatch(given, expected) {
+  if (typeof given !== "string" || typeof expected !== "string" || given.length !== expected.length) return false;
+  let diff = 0;
+  for (let index = 0; index < given.length; index++) diff |= given.charCodeAt(index) ^ expected.charCodeAt(index);
+  return diff === 0;
+}
+
+// A PNG is checked by its first eight bytes, not by its base64 alphabet.
+function isPngBase64(png) {
+  if (typeof png !== "string" || png.length < 24) return false;
+  let head;
+  try { head = atob(png.slice(0, 16)); } catch { return false; }
+  if (head.length < DEVICE_PNG_MAGIC.length) return false;
+  for (let index = 0; index < DEVICE_PNG_MAGIC.length; index++) {
+    if (head.charCodeAt(index) !== DEVICE_PNG_MAGIC[index]) return false;
+  }
+  return true;
+}
+
+// A Durable Object instance is selected per authenticated user. Its storage
+// transaction gives replay claims a single atomic winner across Worker isolates.
+const REPLAY_PRUNE_BATCH = 64;
+
+export class DeviceReplayGuard {
+  constructor(ctx) { this.ctx = ctx; }
+  async fetch(request) {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/claim") return new Response("Not found", { status: 404 });
+    let body;
+    try { body = await request.json(); } catch { return Response.json({ error: "Invalid request." }, { status: 400 }); }
+    if (typeof body.id !== "string" || !DEVICE_ID_RE.test(body.id)) return Response.json({ error: "Invalid action id." }, { status: 400 });
+    try {
+      const fresh = await this.ctx.storage.transaction(async transaction => {
+        const key = DEVICE_REPLAY_PREFIX + body.id;
+        const now = Date.now();
+        const existing = await transaction.get(key);
+        if (existing && Number.isFinite(existing.expiresAt) && existing.expiresAt > now) return false;
+        await transaction.put(key, { expiresAt: now + DEVICE_REPLAY_TTL_SECONDS * 1000 });
+        // Bound inline cleanup to one small batch so hot claims never do full-prefix scans.
+        const entries = await transaction.list({ prefix: DEVICE_REPLAY_PREFIX, limit: REPLAY_PRUNE_BATCH });
+        for (const [entryKey, value] of entries) {
+          if (entryKey !== key && (!value || !Number.isFinite(value.expiresAt) || value.expiresAt <= now)) {
+            await transaction.delete(entryKey);
+          }
+        }
+        return true;
+      });
+      if (fresh && this.ctx && this.ctx.storage && typeof this.ctx.storage.setAlarm === "function") {
+        await this.ctx.storage.setAlarm(Date.now() + DEVICE_REPLAY_TTL_SECONDS * 1000).catch(() => {});
+      }
+      return Response.json({ fresh });
+    } catch {
+      return Response.json({ error: "Replay protection unavailable." }, { status: 503 });
+    }
+  }
+  async alarm() {
+    if (!this.ctx || !this.ctx.storage || typeof this.ctx.storage.transaction !== "function") return;
+    let hasMore = false;
+    await this.ctx.storage.transaction(async transaction => {
+      const now = Date.now();
+      const entries = await transaction.list({ prefix: DEVICE_REPLAY_PREFIX, limit: REPLAY_PRUNE_BATCH });
+      for (const [entryKey, value] of entries) {
+        if (!value || !Number.isFinite(value.expiresAt) || value.expiresAt <= now) {
+          await transaction.delete(entryKey);
+        }
+      }
+      hasMore = entries.size === REPLAY_PRUNE_BATCH;
+    });
+    if (hasMore && typeof this.ctx.storage.setAlarm === "function") {
+      await this.ctx.storage.setAlarm(Date.now() + 60_000).catch(() => {});
+    }
+  }
+}
+
+async function claimDeviceAction(env, sub, id) {
+  const namespace = env && env.DEVICE_REPLAY_GUARD;
+  if (!namespace || typeof namespace.idFromName !== "function" || typeof namespace.get !== "function") {
+    throw new DeviceRequestError(503, "Device replay protection is not configured. Add the DEVICE_REPLAY_GUARD Durable Object binding, then deploy.");
+  }
+  try {
+    const stub = namespace.get(namespace.idFromName(String(sub)));
+    const response = await stub.fetch("https://device-replay-guard/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+    if (!response.ok) throw new Error("Replay guard failed");
+    const result = await response.json();
+    if (typeof result.fresh !== "boolean") throw new Error("Replay guard returned an invalid response");
+    return { durable: true, fresh: result.fresh };
+  } catch {
+    throw new DeviceRequestError(503, "Device replay protection is unavailable. Try again later.");
+  }
+}
+
+// Reads the device round number. Each HTTP request is one round, so this also caps actions.
+function readDeviceRound(input) {
+  const round = input.deviceRound === undefined ? 1 : input.deviceRound;
+  if (!Number.isInteger(round) || round < 1 || round > MAX_DEVICE_ROUNDS) {
+    throw new DeviceRequestError(400, "Device action limit reached for this turn.");
+  }
+  return round;
+}
+
+// Checks the pending call, its result, and the earlier actions of this turn.
+// No action ever runs here: the browser runs it and gets its result checked afterwards.
+async function readDeviceContext(input, round, options = {}) {
+  const secret = options.secret;
+  const sub = options.sub;
+  const hasPending = input.devicePending !== undefined && input.devicePending !== null;
+  const hasResult = input.deviceResult !== undefined && input.deviceResult !== null;
+  if (hasPending !== hasResult) throw new DeviceRequestError(400, "Send devicePending and deviceResult together.");
+  const trailInput = input.deviceTrail === undefined || input.deviceTrail === null ? [] : input.deviceTrail;
+  if (!Array.isArray(trailInput) || trailInput.length > MAX_DEVICE_TRAIL) throw new DeviceRequestError(400, "Invalid device trail.");
+  if (round === 1 && (hasPending || trailInput.length)) throw new DeviceRequestError(400, "Device state is not valid on round 1.");
+  if (round > 1 && !hasPending) throw new DeviceRequestError(400, "A device result is required for this round.");
+
+  // Round and trail must agree, so one turn cannot hold more actions than the cap.
+  if (trailInput.length + 1 > MAX_DEVICE_ROUNDS) throw new DeviceRequestError(400, "Device action limit reached for this turn.");
+  if (hasPending && round !== trailInput.length + 2) throw new DeviceRequestError(400, "Device round does not match the number of earlier actions.");
+
+  const cleanTrail = trailInput.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new DeviceRequestError(400, "Invalid device trail entry.");
+    const name = entry.name;
+    if (!deviceSpec(name)) throw new DeviceRequestError(400, "Unknown device action in trail.");
+    const args = validateDeviceArguments(name, entry.args);
+    const result = validateDeviceResult(name, entry.result);
+    return { name, args, result };
+  });
+
+  if (!hasPending) return { trail: cleanTrail, pending: null };
+
+  const pending = input.devicePending;
+  if (typeof pending !== "object" || Array.isArray(pending)) throw new DeviceRequestError(400, "Invalid pending device action.");
+  if (typeof pending.id !== "string" || !DEVICE_ID_RE.test(pending.id)) throw new DeviceRequestError(400, "Invalid pending device action id.");
+  const name = pending.name;
+  if (!deviceSpec(name)) throw new DeviceRequestError(400, "Unknown pending device action.");
+  const args = validateDeviceArguments(name, pending.args);
+  const result = input.deviceResult;
+  if (typeof result !== "object" || Array.isArray(result)) throw new DeviceRequestError(400, "A device result must be an object.");
+  if (result.id !== pending.id) throw new DeviceRequestError(400, "Device result does not match the pending action id.");
+  if (result.name !== pending.name) throw new DeviceRequestError(400, "Device result does not match the pending action name.");
+  const checkedResult = validateDeviceResult(name, result);
+
+  // The signature binds the id, name, exact validated arguments, round, owner and expiry.
+  if (pending.round !== round - 1) throw new DeviceRequestError(400, "The pending device action is from a different round.");
+  if (!Number.isInteger(pending.expiresAt)) throw new DeviceRequestError(400, "The pending device action has no expiry time.");
+  const now = Date.now();
+  if (pending.expiresAt < now) throw new DeviceRequestError(400, "The pending device action expired. Ask for a new one.");
+  if (pending.expiresAt > now + DEVICE_REQUEST_TTL_MS + DEVICE_CLOCK_SKEW_MS) throw new DeviceRequestError(400, "The pending device action expires too far in the future.");
+  if (typeof pending.signature !== "string" || pending.signature.length > 128) throw new DeviceRequestError(400, "The pending device action is not signed.");
+  if (pending.sub !== undefined && pending.sub !== sub) throw new DeviceRequestError(400, "The pending device action belongs to another account.");
+  let expected;
+  try {
+    expected = await signDeviceAction(secret, { id: pending.id, name, args, round: pending.round, expiresAt: pending.expiresAt, sub });
+  } catch {
+    throw new DeviceRequestError(503, "Device tools are not configured on this Worker.");
+  }
+  if (!signaturesMatch(pending.signature, expected)) throw new DeviceRequestError(400, "The pending device action signature is not valid.");
+
+  return { trail: cleanTrail, pending: { id: pending.id, name, args, round: pending.round, result: checkedResult } };
+}
+
+function deviceResultSummary(result, attached) {
+  if (result.ok === true && result.pngBase64) {
+    return JSON.stringify({ ok: true, screenshot: attached ? "PNG attached in this message" : "PNG captured earlier; the image is not attached again" });
+  }
+  if (result.ok === true) return JSON.stringify({ ok: true, exitCode: 0 });
+  return JSON.stringify({ ok: false, error: String(result.error || "Device action failed.").slice(0, 300) });
+}
+
+// Adds the earlier device calls and the new result as Gemini model/user turns.
+// A trail entry is browser-reported, not verified. The newest result is signed.
+function applyDeviceContext(body, context) {
+  const turns = context.trail.map((entry) => ({ name: entry.name, args: entry.args, result: entry.result, verified: false }));
+  if (context.pending) turns.push({ name: context.pending.name, args: context.pending.args, result: context.pending.result, verified: true });
+  if (!turns.length) return;
+  const last = body.contents[body.contents.length - 1];
+  if (last && last.role === "model") body.contents.push({ role: "user", parts: [{ text: "Run the next device action and continue." }] });
+  for (let index = 0; index < turns.length; index++) {
+    const turn = turns[index];
+    body.contents.push({ role: "model", parts: [{ functionCall: { name: turn.name, args: turn.args } }] });
+    // Attach one screenshot only: the newest one, so the body stays under MAX_BODY_BYTES.
+    const attached = index === turns.length - 1 && turn.result.ok === true && Boolean(turn.result.pngBase64);
+    const parts = [{ functionResponse: { name: turn.name, response: {
+      result: deviceResultSummary(turn.result, attached),
+      source: turn.verified ? "worker-signed" : "browser-reported",
+    } } }];
+    if (attached) parts.push({ inlineData: { mimeType: "image/png", data: turn.result.pngBase64 } });
+    body.contents.push({ role: "user", parts });
+  }
+}
+
+// One Gemini call per request. It returns final text, or one device request for the browser.
+async function runDeviceToolAgent(input, requestedModel, env, ctx, identitySub) {
+  if (typeof identitySub !== "string" || !identitySub) throw new DeviceRequestError(503, "The signed-in account is not available for device signing.");
+  const round = readDeviceRound(input);
+  const context = await readDeviceContext(input, round, { secret: env.ULTRON_DEVICE_SIGNING_SECRET, sub: identitySub });
+  if (context.pending) {
+    const claimed = await claimDeviceAction(env, identitySub, context.pending.id);
+    if (!claimed.fresh) throw new DeviceRequestError(409, "This device action was already used. Ask for a new one.");
+  }
+  const body = buildGeminiBody(input);
+  if (!body.contents.length) throw new DeviceRequestError(400, "No user or assistant messages were provided.");
+  const safetyNote = "Device safety rules: the device actions run on the owner's own phone. Use only device_open_app, device_screenshot, device_tap and device_swipe. Ask for one action at a time. Take a screenshot before you tap or swipe a place you have not seen. Never guess a package name. Earlier device actions in the trail are reported by the browser and are not verified; only the newest result carries a Worker signature."
+    + (round >= MAX_DEVICE_ROUNDS ? " Maximum phone actions for this turn reached. Summarize the completed results for the user without requesting another action." : "");
+  if (body.systemInstruction && Array.isArray(body.systemInstruction.parts)) body.systemInstruction.parts.push({ text: safetyNote });
+  else body.systemInstruction = { parts: [{ text: safetyNote }] };
+  applyDeviceContext(body, context);
+  if (round < MAX_DEVICE_ROUNDS) {
+    body.tools = [{ functionDeclarations: DEVICE_TOOL_DECLARATIONS }];
+  }
+
+  const chain = buildModelChain(requestedModel, env);
+  const health = makeHealth(env, ctx);
+  const generated = await callGeminiJson(chain, body, env.GEMINI_API_KEY, health);
+  if (generated.error) throw new DeviceRequestError(Number(generated.error.status) || 502, generated.error.message || "Gemini did not answer.");
+  const candidate = generated.data && generated.data.candidates ? generated.data.candidates[0] : null;
+  const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
+  const calls = parts.filter((part) => part && part.functionCall);
+  const text = parts.filter((part) => part && typeof part.text === "string").map((part) => part.text).join("");
+  if (!calls.length) {
+    if (!text.trim()) throw new DeviceRequestError(502, "Gemini returned no answer.");
+    return { kind: "text", text, model: generated.model };
+  }
+  if (round >= MAX_DEVICE_ROUNDS) {
+    throw new DeviceRequestError(502, "Device action limit reached for this turn.");
+  }
+  // Only one action per request. The rest are reported, never run.
+  const name = String(calls[0].functionCall.name || "");
+  const rawArgs = calls[0].functionCall.args;
+  const args = validateDeviceArguments(name, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
+  const id = "dev-" + crypto.randomUUID();
+  const expiresAt = Date.now() + DEVICE_REQUEST_TTL_MS;
+  let signature;
+  try {
+    signature = await signDeviceAction(env.ULTRON_DEVICE_SIGNING_SECRET, { id, name, args, round, expiresAt, sub: identitySub });
+  } catch {
+    throw new DeviceRequestError(503, "Device tools are not configured on this Worker.");
+  }
+  return {
+    kind: "device",
+    model: generated.model,
+    request: {
+      id,
+      name,
+      args,
+      round,
+      expiresAt,
+      sub: identitySub,
+      signature,
+      otherCalls: Math.max(0, calls.length - 1),
+    },
+  };
+}
+
+// One OpenAI-compatible chunk with a device request field. Other clients ignore it.
+function toDeviceRequestStream(deviceRequest) {
+  const encoder = new TextEncoder();
+  const frame = {
+    id: "chatcmpl-" + crypto.randomUUID(),
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: PUBLIC_MODEL_ID,
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    ultron_device_request: deviceRequest,
+  };
+  const body = "data: " + JSON.stringify(frame) + "\n\ndata: [DONE]\n\n";
+  return new ReadableStream({ start(controller) { controller.enqueue(encoder.encode(body)); controller.close(); } });
+}
+
+function scopedSignal(timeoutMs, parentSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let aborted = false;
+  const onParentAbort = () => { aborted = true; controller.abort(); };
+  if (parentSignal) {
+    if (parentSignal.aborted) onParentAbort();
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, Math.max(1, timeoutMs));
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    aborted: () => aborted,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
+function toComposioAgentStream({ promise, controller, cleanupReq, keepaliveMs = 10_000 }) {
+  const encoder = new TextEncoder();
+  let keepaliveTimer = null;
+  const cleanup = () => {
+    if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
+    if (typeof cleanupReq === "function") cleanupReq();
+  };
+  return new ReadableStream({
+    async start(streamCtl) {
+      try { streamCtl.enqueue(encoder.encode(": keepalive\n\n")); } catch {}
+      keepaliveTimer = setInterval(() => {
+        try { streamCtl.enqueue(encoder.encode(": keepalive\n\n")); } catch {}
+      }, keepaliveMs);
+      try {
+        const agentReply = await promise;
+        const id = "chatcmpl-" + crypto.randomUUID();
+        const created = Math.floor(Date.now() / 1000);
+        const frames = [
+          { id, object: "chat.completion.chunk", created, model: PUBLIC_MODEL_ID, choices: [{ index: 0, delta: { role: "assistant", content: agentReply.text }, finish_reason: null }] },
+          { id, object: "chat.completion.chunk", created, model: PUBLIC_MODEL_ID, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        ];
+        streamCtl.enqueue(encoder.encode(frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n"));
+      } catch (error) {
+        if (!controller || !controller.signal.aborted) {
+          streamCtl.enqueue(encoder.encode("data: " + JSON.stringify(errorBody(502, error && error.message ? error.message : "Connected tool execution failed.")) + "\n\ndata: [DONE]\n\n"));
+        }
+      } finally {
+        cleanup();
+        try { streamCtl.close(); } catch {}
+      }
+    },
+    cancel() {
+      if (controller) controller.abort();
+      cleanup();
+    },
+  });
+}
+
+async function callGeminiJson(chain, body, apiKey, health, options = {}) {
+  const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : Date.now() + TOTAL_BUDGET_MS;
+  const parentSignal = options.signal;
   let totalAttempts = 0;
   let last = { status: 502, message: "Could not reach Gemini." };
   await health.load();
   for (const model of health.order(chain)) {
     for (let attempt = 1; attempt <= 2; attempt++) {
-      if (totalAttempts >= MAX_TOTAL_GEMINI_ATTEMPTS) return { error: last };
+      if (parentSignal && parentSignal.aborted) return { error: { status: 499, message: "Request cancelled." } };
+      if (totalAttempts >= MAX_TOTAL_GEMINI_ATTEMPTS) return { error: busyError(last) };
+      const left = deadlineAt - Date.now();
+      if (left < MIN_ATTEMPT_MS) return { error: busyError(last) };
       totalAttempts++;
+      const scoped = scopedSignal(Math.min(45_000, left), parentSignal);
       try {
         const response = await fetch(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
           method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify(body), signal: AbortSignal.timeout(45000),
+          body: JSON.stringify(body), signal: scoped.signal,
         });
         const raw = await response.text(); let data = {};
         try { data = raw ? JSON.parse(raw) : {}; } catch {}
@@ -751,38 +1489,59 @@ async function callGeminiJson(chain, body, apiKey, health) {
         if (response.status === 429) { await health.mark(model, hint || COOLDOWN_MS.rateLimited, "rate-limited"); break; }
         if (response.status === MODEL_GONE_STATUS) { await health.mark(model, COOLDOWN_MS.gone, "not-found"); break; }
         if (!RETRY_STATUS.has(response.status)) return { error: last };
-        if (attempt < 2) await sleep(backoffDelay(attempt, hint)); else await health.mark(model, COOLDOWN_MS.overloaded, "overloaded");
+        const waitMs = backoffDelay(attempt, hint);
+        if (attempt < 2 && deadlineAt - Date.now() - waitMs >= MIN_ATTEMPT_MS) await sleep(waitMs);
+        else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); if (attempt >= 2) break; }
       } catch (error) {
-        const timedOut = error && (error.name === "TimeoutError" || error.name === "AbortError");
+        if (scoped.aborted() || (parentSignal && parentSignal.aborted)) {
+          return { error: { status: 499, message: "Request cancelled." } };
+        }
+        const timedOut = scoped.timedOut() || (error && (error.name === "TimeoutError" || error.name === "AbortError"));
         last = { status: timedOut ? 504 : 502, message: timedOut ? "Gemini did not respond in time." : "Could not reach Gemini." };
         await health.mark(model, timedOut ? COOLDOWN_MS.timeout : COOLDOWN_MS.overloaded, timedOut ? "timeout" : "unreachable");
         break;
+      } finally {
+        scoped.cleanup();
       }
     }
   }
-  return { error: last };
+  return { error: busyError(last) };
 }
-async function readPublicPageForAgent(value, env) {
+async function readPublicPageForAgent(value, env, options = {}) {
   if (!getBrowseAllowedHosts(env).size) throw new Error("Website browsing is disabled until BROWSE_ALLOWED_HOSTS is configured.");
   let target;
   try { target = new URL(value); } catch { throw new Error("Enter a valid URL."); }
   if (!isAllowedBrowseUrl(target, env)) throw new Error("Only HTTPS URLs on the configured browse allowlist can be opened.");
-  let response;
-  for (let hop=0; hop<4; hop++) {
-    response = await fetch(target.toString(), { redirect:"manual", headers:{"User-Agent":"ULTRON-PageReader/1.0","Accept":"text/html,text/plain;q=0.9"}, signal:AbortSignal.timeout(12000) });
-    if (![301,302,303,307,308].includes(response.status)) break;
-    const location=response.headers.get("Location"); if(!location) break;
-    target=new URL(location,target);
-    if(!isAllowedBrowseUrl(target, env)) throw new Error("The website redirected to a blocked or unapproved address.");
+  const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : Date.now() + 12_000;
+  const remaining = deadlineAt - Date.now();
+  if (remaining < 1_000) throw new Error("Connected tool execution ran out of time.");
+  const scoped = scopedSignal(Math.min(12_000, remaining), options.signal);
+  try {
+    let response;
+    for (let hop = 0; hop < 4; hop++) {
+      if (scoped.aborted() || (options.signal && options.signal.aborted)) throw new Error("Request cancelled.");
+      if (deadlineAt - Date.now() < 500) throw new Error("Connected tool execution ran out of time.");
+      response = await fetch(target.toString(), { redirect: "manual", headers: { "User-Agent": "ULTRON-PageReader/1.0", "Accept": "text/html,text/plain;q=0.9" }, signal: scoped.signal });
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      const location = response.headers.get("Location"); if (!location) break;
+      target = new URL(location, target);
+      if (!isAllowedBrowseUrl(target, env)) throw new Error("The website redirected to a blocked or unapproved address.");
+    }
+    if (!response || !response.ok) throw new Error("Could not open that website.");
+    const type = response.headers.get("Content-Type") || "";
+    if (!/(text\/html|text\/plain)/i.test(type)) throw new Error("That URL did not return an HTML or text page.");
+    let source;
+    try { source = await readStreamTextLimited(response.body, MAX_PAGE_BYTES); }
+    catch (error) { if (error && error.code === "PAYLOAD_TOO_LARGE") throw new Error("That page is too large to inspect."); throw error; }
+    const page = extractPageText(source, type);
+    return { url: target.toString(), title: page.title, content: page.content.slice(0, 14000) };
+  } catch (error) {
+    if (scoped.aborted() || (options.signal && options.signal.aborted)) throw new Error("Request cancelled.");
+    if (scoped.timedOut()) throw new Error("Connected tool execution ran out of time.");
+    throw error;
+  } finally {
+    scoped.cleanup();
   }
-  if(!response || !response.ok) throw new Error("Could not open that website.");
-  const type=response.headers.get("Content-Type") || "";
-  if(!/(text\/html|text\/plain)/i.test(type)) throw new Error("That URL did not return an HTML or text page.");
-  let source;
-  try { source=await readStreamTextLimited(response.body,MAX_PAGE_BYTES); }
-  catch(error) { if(error && error.code==="PAYLOAD_TOO_LARGE") throw new Error("That page is too large to inspect."); throw error; }
-  const page=extractPageText(source,type);
-  return { url:target.toString(), title:page.title, content:page.content.slice(0,14000) };
 }
 function toPublicOpenAIStream(upstreamBody) {
   if (!upstreamBody) return new ReadableStream({ start(controller) { controller.close(); } });
@@ -894,9 +1653,12 @@ function normalizeComposioRedirectUrl(value) {
   return target.toString();
 }
 
-async function enforceEndpointRateLimit(request, env, namespace, subject, fail, message) {
-  const userLimiter = env && env.ULTRON_USER_LIMITER && typeof env.ULTRON_USER_LIMITER.limit === "function"
-    ? env.ULTRON_USER_LIMITER
+async function enforceEndpointRateLimit(request, env, namespace, subject, fail, message, options = {}) {
+  const candidateUserLimiter = options && options.userLimiter !== undefined
+    ? options.userLimiter
+    : (env && env.ULTRON_USER_LIMITER);
+  const userLimiter = candidateUserLimiter && typeof candidateUserLimiter.limit === "function"
+    ? candidateUserLimiter
     : null;
   if (userLimiter && subject) {
     const userLimit = await userLimiter.limit({ key: `${namespace}:user:${String(subject)}` });
@@ -1047,7 +1809,7 @@ function classifyRequest(messages) {
   return "general";
 }
 
-async function callCloudflareFallback(input, env, timeoutMs = 18_000) {
+async function callCloudflareFallback(input, env, timeoutMs = 18_000, options = {}) {
   if (!env.AI || typeof env.AI.run !== "function") return { message: "Cloudflare Workers AI binding is unavailable." };
   const messages = [];
   for (const message of (Array.isArray(input.messages) ? input.messages : [])) {
@@ -1058,17 +1820,32 @@ async function callCloudflareFallback(input, env, timeoutMs = 18_000) {
     messages.push({ role: message.role, content: textOf(message.content) });
   }
   if (!messages.length) return { message: "No compatible text messages for Cloudflare AI." };
+  const scoped = scopedSignal(timeoutMs, options.signal);
+  let abortListener = null;
   try {
     const model = String(env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
     const result = await Promise.race([
       env.AI.run(model, { messages, max_tokens: Number.isInteger(input.max_tokens) ? input.max_tokens : 2048 }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Cloudflare AI timed out.")), timeoutMs)),
+      new Promise((_, reject) => {
+        if (scoped.signal.aborted) {
+          reject(new Error(scoped.aborted() ? "Request cancelled." : "Cloudflare AI timed out."));
+          return;
+        }
+        abortListener = () => reject(new Error(scoped.aborted() ? "Request cancelled." : "Cloudflare AI timed out."));
+        scoped.signal.addEventListener("abort", abortListener, { once: true });
+      }),
     ]);
     const text = typeof result === "string" ? result : result && (result.response || result.output_text || result.result);
     if (typeof text !== "string" || !text.trim()) return { message: "Cloudflare AI returned an empty response." };
     return { text: text.trim(), model: "cloudflare/" + model };
   } catch (error) {
+    if (scoped.aborted() || (options.signal && options.signal.aborted)) {
+      return { status: 499, message: "Request cancelled." };
+    }
     return { message: error && error.message ? error.message : "Cloudflare AI request failed." };
+  } finally {
+    if (abortListener) scoped.signal.removeEventListener("abort", abortListener);
+    scoped.cleanup();
   }
 }
 
@@ -1238,19 +2015,18 @@ async function primeStream(res) {
 }
 
 // One attempt against one model. Resolves to { res, model } or a plain error record.
-async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS) {
+async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS, parentSignal = null) {
   const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const scoped = scopedSignal(timeoutMs, parentSignal);
   try {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body,
-      signal: ctrl.signal,
+      signal: scoped.signal,
     });
     if (!res.ok) {
-      clearTimeout(timer);
+      scoped.cleanup();
       const text = await res.text().catch(() => "");
       const retryAfterMs = retryHintMs(res.headers.get("Retry-After"), text);
       const regionalRoutingIssue = res.status === 400 && /location is not supported/i.test(text);
@@ -1264,12 +2040,15 @@ async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS) {
       };
     }
     const primed = await primeStream(res); // the first event must arrive before the timer fires
-    clearTimeout(timer); // from here the stream itself runs without a cutoff
+    scoped.cleanup(); // from here the stream itself runs without a cutoff
     if (primed.failure) return primed.failure;
     return { res: { body: primed.body }, model };
   } catch (err) {
-    clearTimeout(timer);
-    return err && err.name === "AbortError"
+    scoped.cleanup();
+    if (scoped.aborted() || (parentSignal && parentSignal.aborted)) {
+      return { status: 499, message: "Request cancelled.", aborted: true };
+    }
+    return scoped.timedOut() || (err && err.name === "AbortError")
       ? { status: 504, message: "Gemini did not respond in time.", timedOut: true }
       : { status: 502, message: "Could not reach the Gemini API." };
   }
@@ -1279,7 +2058,7 @@ async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS) {
 // secret; GROQ_MODEL is optional and defaults to a currently supported text model.
 // This path deliberately skips image/PDF and tool requests rather than silently
 // dropping attachments or pretending provider-specific tools are portable.
-async function callGroqFallback(input, env, timeoutMs = 30_000) {
+async function callGroqFallback(input, env, timeoutMs = 30_000, options = {}) {
   const messages = [];
   for (const message of (Array.isArray(input.messages) ? input.messages : [])) {
     if (!message || !["system", "user", "assistant"].includes(message.role)) continue;
@@ -1298,23 +2077,31 @@ async function callGroqFallback(input, env, timeoutMs = 30_000) {
   if (typeof input.temperature === "number") body.temperature = input.temperature;
   if (typeof input.top_p === "number") body.top_p = input.top_p;
   if (Number.isInteger(input.max_tokens) && input.max_tokens > 0) body.max_tokens = input.max_tokens;
+  const scoped = scopedSignal(timeoutMs, options.signal);
   try {
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.GROQ_API_KEY },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: scoped.signal,
     });
     if (response.ok && response.body) return { res: response, model };
     const raw = await response.text().catch(() => "");
     return { status: response.status, message: extractMessage(raw) || "Groq returned HTTP " + response.status + "." };
   } catch (error) {
-    return { status: 502, message: error && error.name === "TimeoutError" ? "Groq backup timed out." : "Could not reach the Groq backup." };
+    if (scoped.aborted() || (options.signal && options.signal.aborted)) {
+      return { status: 499, message: "Request cancelled." };
+    }
+    return { status: 502, message: scoped.timedOut() || (error && error.name === "TimeoutError") ? "Groq backup timed out." : "Could not reach the Groq backup." };
+  } finally {
+    scoped.cleanup();
   }
 }
 
-async function callGemini(chain, body, apiKey, health) {
+async function callGemini(chain, body, apiKey, health, options = {}) {
   const started = Date.now();
+  const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : started + TOTAL_BUDGET_MS;
+  const parentSignal = options.signal;
   const tried = [];
   let totalAttempts = 0;
   let last = { status: 502, message: "Could not reach the Gemini API." };
@@ -1325,16 +2112,18 @@ async function callGemini(chain, body, apiKey, health) {
     // A model that is resting gets one quick try as a last resort, not a full set of retries.
     const attempts = health.isResting(model) ? 1 : ATTEMPTS_PER_MODEL;
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      if (parentSignal && parentSignal.aborted) return { error: { status: 499, message: "Request cancelled." } };
       if (totalAttempts >= MAX_TOTAL_GEMINI_ATTEMPTS) return { error: busyError(last) };
       totalAttempts++;
-      const left = TOTAL_BUDGET_MS - (Date.now() - started);
+      const left = deadlineAt - Date.now();
       if (left < MIN_ATTEMPT_MS) return { error: busyError(last) };
 
-      const outcome = await callModel(model, body, apiKey, Math.min(HEADERS_TIMEOUT_MS, left));
+      const outcome = await callModel(model, body, apiKey, Math.min(HEADERS_TIMEOUT_MS, left), parentSignal);
       if (outcome.res) { // this model answered
         await health.clear(model);
         return { ...outcome, tried };
       }
+      if (outcome.aborted) return { error: { status: 499, message: "Request cancelled." } };
       last = outcome;
       console.warn(`[ultron] ${model} attempt ${attempt}/${attempts} failed: HTTP ${outcome.status}${outcome.timedOut ? " (timeout)" : ""}`);
 
@@ -1354,8 +2143,9 @@ async function callGemini(chain, body, apiKey, health) {
       if (outcome.timedOut) { await health.mark(model, COOLDOWN_MS.timeout, "timeout"); break; }
 
       // 500, 502, 503, 504: back off exponentially, then rest the model if it never recovers.
-      if (attempt < attempts) await sleep(backoffDelay(attempt, outcome.retryAfterMs));
-      else await health.mark(model, COOLDOWN_MS.overloaded, "overloaded");
+      const waitMs = backoffDelay(attempt, outcome.retryAfterMs);
+      if (attempt < attempts && (deadlineAt - Date.now() - waitMs) >= MIN_ATTEMPT_MS) await sleep(waitMs);
+      else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); if (attempt >= attempts) break; }
     }
   }
   return { error: busyError(last) };

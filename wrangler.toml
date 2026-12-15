@@ -9,6 +9,8 @@ binding = "AI"
 GOOGLE_CLIENT_ID = "299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com"
 DEFAULT_MODEL = "gemini-3.5-flash"
 FALLBACK_MODELS = "gemini-3.6-flash,gemini-flash-lite-latest"
+# Unified agent path is implemented in stages. "0" keeps the current behaviour.
+ULTRON_UNIFIED_AGENT = "0"
 
 [[ratelimits]]
 name = "ULTRON_USER_LIMITER"
@@ -26,6 +28,14 @@ namespace_id = "2999297784372"
 limit = 30
 period = 60
 
+[[ratelimits]]
+name = "ULTRON_DEVICE_VERIFY_LIMITER"
+namespace_id = "2999297784373"
+
+[ratelimits.simple]
+limit = 60
+period = 60
+
 # Configure ULTRON_OWNER_EMAIL as a Cloudflare Worker Secret for owner-only routes.
 
 # Remembers which models are resting after errors, so cooldowns survive restarts.
@@ -33,6 +43,14 @@ period = 60
 [[kv_namespaces]]
 binding = "ULTRON_STATE"
 id = "310ce550e35b4bcdb0863355c14907f8"
+
+[[durable_objects.bindings]]
+name = "DEVICE_REPLAY_GUARD"
+class_name = "DeviceReplayGuard"
+
+[[migrations]]
+tag = "device-replay-v1"
+new_sqlite_classes = ["DeviceReplayGuard"]
 
 # Route outbound API work from the Worker’s optimal location.
 [placement]

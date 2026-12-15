@@ -18,9 +18,12 @@ The browser sends abstract intelligence tiers. Provider model IDs, API keys, rou
 | `index.html`, `styles.css` | Responsive browser interface |
 | `modes.js` | Server-owned Chat and Research prompts |
 | `skill-rules.js`, `skill-engine.js`, `builtin-skills.js` | Skill parsing, validation, activation, and UI |
-| `worker.js` | Authentication, rate limits, AI routing, streaming, citations, fallback, memory/archive APIs, telemetry, owner-only integrations |
+| `worker.js` | Authentication, rate limits, AI routing, streaming, citations, fallback, memory/archive APIs, telemetry, owner-only integrations, device request signing |
+| `device-agent/` | Local Node server that runs approved adb actions on a USB phone |
+| `device-client.js` | Browser-side device client: token, agent calls, screenshots |
+| `device-bridge.js`, `device-registry.js` | Device action rules and result validation |
 | `wrangler.toml` | Cloudflare Worker bindings and public configuration |
-| `worker.test.mjs`, `tests/` | Worker, security, UI, retry, and mode regression tests |
+| `worker.test.mjs`, `tests/` | Worker, security, UI, retry, mode, and device regression tests |
 
 ## Run locally
 
@@ -32,7 +35,7 @@ python -m http.server 8000
 
 Open http://localhost:8000. Google sign-in and AI requests still need the hosted Worker and a valid OAuth client configuration.
 
-Run the complete test suite:
+Run the complete JavaScript test suite:
 
 ```bash
 node --check worker.js
@@ -41,13 +44,26 @@ node tests/skill-engine.test.mjs
 node tests/security.test.mjs
 node --test worker.test.mjs
 node --test tests/composer-regression.test.mjs
+node --test tests/chat-context-menu.test.mjs
 node --test modes.test.mjs
 node --test tests/client-timeout.test.mjs
 node --test identity.test.mjs
 node --test tests/device-registry.test.mjs
 node --test tests/device-bridge.test.mjs
 node --test tests/device-agent.test.mjs
+node --test tests/device-client.test.mjs
+node --test tests/device-contract-parity.test.mjs
+node --test tests/tool-registry.test.mjs
+node --test tests/policy-engine.test.mjs
+node --test tests/tool-policy-security.test.mjs
+node --test tests/unified-contract-parity.test.mjs
 node --test memory.test.mjs
+```
+
+The issue-runner regression test requires Windows PowerShell 5.1. It is run separately from the JavaScript suite and uses a fake Codex command for its process tests; no local GitHub CLI or Codex installation is required:
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/issue-runner.test.ps1
 ```
 
 ## Deploy the Worker
@@ -64,8 +80,11 @@ Set secrets. Never put provider credentials in browser code or commit them:
 ```bash
 wrangler secret put GEMINI_API_KEY
 wrangler secret put ULTRON_OWNER_EMAIL
+wrangler secret put ULTRON_DEVICE_SIGNING_SECRET
 wrangler secret put COMPOSIO_API_KEY
 ```
+
+`ULTRON_DEVICE_SIGNING_SECRET` signs each phone action. Use 32 or more random characters. It must never be exposed to the browser: it stays in the Worker and never appears in page code, browser storage, URLs, or logs. Without it, device turns answer `503` and normal chat still works.
 
 Owner-only website reading is disabled until `BROWSE_ALLOWED_HOSTS` is configured in Cloudflare Worker Variables. Set it to a comma-separated list of exact hostnames, for example `docs.example.com,developer.mozilla.org`. The reader permits HTTPS on the standard port only, and every redirect must stay on a listed hostname. Wildcards are not supported.
 
@@ -77,7 +96,69 @@ Deploy from the repository root:
 wrangler deploy
 ```
 
-For GitHub Pages, configure the repository's Pages source to deploy from `main` and the repository root. Every successful push to `main` triggers the Pages workflow.
+For GitHub Pages, configure the repository's Pages source to deploy from `main` and the repository root. A push to `main` updates the live page; the Worker keeps the version it was last deployed with.
+
+## Android device agent
+
+The browser can control an Android phone that is connected by USB to your own computer. The browser runs every phone action. The Worker never connects to your computer: it only signs the action and checks the result.
+
+Actions: open an app, take a screenshot, tap one point, swipe between two points. There is no shell action.
+
+### Set up the local agent
+
+Run this on the computer that has the phone on USB.
+
+1. Install Node.js 22+ and the Android platform tools (`adb`), then enable USB debugging on the phone. Confirm that `adb devices` shows the phone as `device`.
+2. Start the agent with a token of 32 or more random characters:
+
+```powershell
+# Windows PowerShell
+$env:ULTRON_AGENT_TOKEN = "<paste 32+ random characters you made>"
+$env:ULTRON_DEVICE_AGENT_VERIFY_SECRET = "<paste the same 32+ char verify secret as Worker>"
+node device-agent/server.js
+```
+
+```bash
+# macOS or Linux
+ULTRON_AGENT_TOKEN="<paste 32+ random characters you made>" ULTRON_DEVICE_AGENT_VERIFY_SECRET="<paste the same 32+ char verify secret as Worker>" node device-agent/server.js
+```
+
+The agent listens on `http://127.0.0.1:8765` only. It answers `GET /health`, `POST /verify`, and `POST /action`, and it refuses another `Host`, another origin, or a wrong token.
+
+3. In the app, open Settings → Phone control, paste the same token, and press Connect. The token is kept in browser memory only. It is cleared on disconnect, sign-out, and page close.
+
+### Agent environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ULTRON_AGENT_TOKEN` | none (required) | Shared token, 32+ characters |
+| `ULTRON_AGENT_PORT` | `8765` | Local port |
+| `ULTRON_DEVICE_SERIAL` | first device | Target one phone, passed as `adb -s` |
+| `ULTRON_AGENT_ORIGINS` | `https://sharonmathew023-blip.github.io` | Comma-separated origins allowed to call the agent. Add `http://localhost:8000` to use a local copy of the site. |
+| `ADB_PATH` | `adb` | Full path to the adb program |
+
+### Limits and approval
+
+- At most **3 phone actions per turn**.
+- **Every action requires two approvals.** After the Worker proof is checked, the browser dialog names the action; the local PowerShell console then requires typing `yes` before ADB runs.
+- Stop cancels a pending question and stops the turn. An action that has already started on the phone may still finish.
+- An action is never retried automatically. A timeout is reported as uncertain, because the phone may have run it already.
+- Screenshots do not stay only on your computer. They are resized in the browser, then sent to the Cloudflare Worker and to Google Gemini so the model can see the screen. ULTRON does not store them, but they do leave your computer.
+- While the phone is connected, device actions replace the connected-app tools for that turn.
+
+### Worker secrets for device tools
+
+| Secret | Required | Meaning |
+| --- | --- | --- |
+| `ULTRON_DEVICE_SIGNING_SECRET` | yes, for device turns | Signs each action, 32+ characters, Worker only |
+| `ULTRON_DEVICE_AGENT_VERIFY_SECRET` | yes, for local device approval | 32+ random characters shared only by the Worker secret and the local agent environment; never put it in the browser |
+| `ULTRON_OWNER_EMAIL` | yes, for device turns | Device tools work only for this signed-in Google account |
+| `GEMINI_API_KEY` | yes | Model calls |
+| `COMPOSIO_API_KEY` | only for connected apps | Connected-app tools |
+
+The Worker signs the complete pending action with `ULTRON_DEVICE_SIGNING_SECRET` (HMAC-SHA256), including its user subject, action ID, arguments, round, and expiry. Before showing browser approval, the browser asks the local agent to verify that proof against the Worker. The local agent authenticates to `/device/verify` using `ULTRON_DEVICE_AGENT_VERIFY_SECRET`; it independently verifies before its PowerShell prompt and again immediately before ADB. Verification failure blocks approval or execution.
+
+Device mode also needs the `DEVICE_REPLAY_GUARD` Durable Object binding declared in `wrangler.toml`. Its storage transaction atomically rejects a repeated signed result across Worker isolates, and expired claims are removed during subsequent claims. Without the binding or if storage fails, device turns fail with `503`; normal chat still works. Each local ADB action also requires typing `yes` in the device-agent PowerShell console.
 
 ## Memory and privacy
 
@@ -99,6 +180,10 @@ For GitHub Pages, configure the repository's Pages source to deploy from `main` 
 - Imported skills are untrusted and must pass validation.
 - Generated HTML runs in a sandboxed preview.
 - Owner-only page reading is restricted to exact `BROWSE_ALLOWED_HOSTS` entries; redirects must remain on listed hosts.
+- Device tools are owner-only and need Google sign-in. The Worker never contacts the local agent.
+- The device token lives in browser memory only. It is not stored, logged, or sent to the Worker.
+- `ULTRON_DEVICE_SIGNING_SECRET` stays in the Worker and is never sent to the browser.
+- The local agent listens on `127.0.0.1` only, checks the `Host` header, rejects duplicate `Host` headers, and allows only the configured browser origin.
 - Worker logs contain operational metadata, not prompts, tokens, or account emails.
 
 ## Known limitations
@@ -108,6 +193,9 @@ For GitHub Pages, configure the repository's Pages source to deploy from `main` 
 - Cloud conversation archives are bounded and text-only. They are not an unlimited raw transcript store.
 - Connected-app tools remain owner-only.
 - Available intelligence tiers depend on the model IDs configured in Cloudflare Worker variables.
+- Device actions run only in the browser, on one phone at a time. A phone action that has already started cannot be undone.
+- Worker replay claims are atomic within the Durable Object transaction and expire after their claim window. The local agent also has short-lived in-memory duplicate suppression, which resets when that process restarts.
+- Device tools need a Chromium-based browser (Chrome or Edge) for Private Network Access.
 
 ## License
 

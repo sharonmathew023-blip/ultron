@@ -45,7 +45,8 @@ assert.match(worker, /https:\/\/connect\.composio\.dev\/mcp/, "Composio uses the
 assert.match(worker, /"x-consumer-api-key": apiKey/, "consumer keys use the consumer authentication header");
 assert.doesNotMatch(worker, /backend\.composio\.dev\/api\/v3\.1|["']x-api-key["']/, "consumer keys are never sent to the Platform REST API");
 assert.match(worker, /COMPOSIO_MANAGE_CONNECTIONS/, "consumer MCP manages app connections");
-assert.match(worker, /readOnlyPattern/, "connected-app execution remains read-only");
+assert.match(worker, /import \{ isReviewedComposioReadTool \} from "\.\/tool-registry\.js"/);
+assert.match(worker, /if \(!isReviewedComposioReadTool\(slug\)\)/, "connected-app execution uses an exact reviewed read-tool allowlist");
 assert.doesNotMatch(worker, /env\.ACCESS_TOKEN|X-ULTRON-Admin-Token/);
 assert.match(worker, /function authenticateGoogleRequest\(/);
 assert.match(worker, /function isUltronOwner\(/);
@@ -64,8 +65,15 @@ assert.match(worker, /const DEFAULT_MODEL = "gemini-3\.5-flash"/);
 assert.match(worker, /const DEFAULT_FALLBACKS = "gemini-3\.6-flash,gemini-flash-lite-latest"/);
 assert.match(worker, /add\(env\.FALLBACK_MODEL\)[\s\S]*FALLBACK_MODELS[^\n]*split\(\",\"\)/);
 
-// Verify Worker URL HTTPS & trusted-origin enforcement and safe artifact title rendering.
+// Verify Worker URL HTTPS & trusted-origin enforcement, CDN SRI, and safe artifact title rendering.
 const indexHtml = read("../index.html");
+const cdnjsTags = indexHtml.match(/<(?:script|link)\b[^>]*https:\/\/cdnjs\.cloudflare\.com\/[^>]*>/gi) || [];
+assert.ok(cdnjsTags.length >= 2, "expected version-pinned cdnjs assets in index.html");
+for (const tag of cdnjsTags) {
+  assert.match(tag, /\bintegrity="sha384-[A-Za-z0-9+/=]{64}"/, `cdnjs asset must declare sha384 SRI: ${tag}`);
+  assert.match(tag, /\bcrossorigin="anonymous"/, `cdnjs asset must declare crossorigin="anonymous": ${tag}`);
+}
+assert.match(indexHtml, /function highlightCodeBlocks\(root\) \{[\s\S]*?if \(!highlighter \|\| !root\) return;/, "highlightCodeBlocks degrades gracefully if highlight.js fails to load");
 const workerUrlHelperMatch = indexHtml.match(/const TRUSTED_WORKER_ORIGINS = [\s\S]*?function normalizeWorkerUrl\(value\) \{[\s\S]*?return url\.toString\(\);\n\}/);
 assert.ok(workerUrlHelperMatch, "expected normalizeWorkerUrl helper in index.html");
 const hostedCtx = { URL, location: { protocol: "https:", hostname: "sharonmathew023-blip.github.io", origin: "https://sharonmathew023-blip.github.io" } };

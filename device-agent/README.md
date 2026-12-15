@@ -35,8 +35,19 @@ ULTRON_AGENT_TOKEN="$(node -e "console.log(require('crypto').randomBytes(36).toS
 Keep the token out of git and out of chat. The server refuses to start without a token
 of 32 characters or more. It also refuses a malformed device serial.
 
+The local server must also verify each Worker-signed action. Set
+`ULTRON_DEVICE_AGENT_VERIFY_SECRET` to a separate random value of at least 32 characters
+both as a Cloudflare Worker Secret and in this local PowerShell session. The agent posts
+the complete proof to the configured ULTRON Worker `/device/verify` endpoint. Missing
+configuration, a rejected proof, or a network failure stops the action before the
+PowerShell approval prompt and before ADB. Never put
+this verification secret in the browser, a URL, or the repository.
+
 It runs one action at a time and answers `429` while another action is still running.
 This stops two screenshots from sharing the same file on the phone.
+The local server also asks for an explicit `yes` in its PowerShell console before each
+ADB action. Browser approval alone cannot authorize the local executor. If stdin is not
+available or the answer is anything other than `yes`, the action is denied.
 
 Optional settings:
 
@@ -52,32 +63,45 @@ Optional settings:
 ```bash
 curl -s http://127.0.0.1:8765/health -H "x-ultron-agent-token: $ULTRON_AGENT_TOKEN"
 
+# /verify and /action require both a matching x-ultron-request-id and a Worker-signed proof:
+curl -s -X POST http://127.0.0.1:8765/verify \
+  -H "content-type: application/json" \
+  -H "x-ultron-agent-token: $ULTRON_AGENT_TOKEN" \
+  -H "x-ultron-request-id: $PROOF_ID" \
+  -d '{"proof":{"id":"'"$PROOF_ID"'","name":"device_tap","args":{"x":540,"y":1200},"round":1,"expiresAt":1800000000000,"sub":"<google-sub>","signature":"<worker-hmac-signature>"}}'
+
 curl -s -X POST http://127.0.0.1:8765/action \
   -H "content-type: application/json" \
   -H "x-ultron-agent-token: $ULTRON_AGENT_TOKEN" \
-  -d '{"name":"tap","args":{"x":540,"y":1200}}'
+  -H "x-ultron-request-id: $PROOF_ID" \
+  -d '{"name":"tap","args":{"x":540,"y":1200},"proof":{"id":"'"$PROOF_ID"'","name":"device_tap","args":{"x":540,"y":1200},"round":1,"expiresAt":1800000000000,"sub":"<google-sub>","signature":"<worker-hmac-signature>"}}'
 ```
 
 `GET /health` returns the protocol version, the allowed action names and the serial.
+`POST /verify` checks the Worker-signed proof against `/device/verify`.
 `POST /action` returns `{ "ok": true, "action": "...", "result": { ... } }` on success, or
-`{ "ok": false, "error": "..." }` with status 400 for a bad call or 502 for a failed adb step.
+`{ "ok": false, "error": "..." }` with status 400 for a bad call, 403 for a local denial or rejected proof,
+429 when busy or rate-limited, 503 if Worker verification is unavailable, or 502 for a failed adb step.
 Device text from adb is never sent back. A screenshot leaves no file on the phone: the
-temp file is deleted even when the read step fails.
+temp file is deleted even when the read step fails. The PNG does go to the browser, then
+to the Cloudflare Worker and Google Gemini when the model reads it.
 
 ## Check all four actions with the phone
 
-Start the server in one window, then run the smoke check in another window. Use the same
-token in both:
+Start the server in one window (with `ULTRON_AGENT_TOKEN` and `ULTRON_DEVICE_AGENT_VERIFY_SECRET`),
+then run the smoke check in another window with the same `ULTRON_AGENT_TOKEN` plus
+`ULTRON_DEVICE_SIGNING_SECRET` (matching the Worker secret so the smoke script can sign valid proofs; never store this secret in browser code or git):
 
 ```bash
 # Windows PowerShell
 $env:ULTRON_AGENT_TOKEN = "the same value as the server"
+$env:ULTRON_DEVICE_SIGNING_SECRET = "the Worker ULTRON_DEVICE_SIGNING_SECRET"
 node device-agent/smoke.mjs
 ```
 
 ```bash
 # macOS or Linux
-ULTRON_AGENT_TOKEN="the same value" node device-agent/smoke.mjs
+ULTRON_AGENT_TOKEN="the same value" ULTRON_DEVICE_SIGNING_SECRET="the Worker secret" node device-agent/smoke.mjs
 ```
 
 It prints PASS or FAIL for health, screenshot, open_app, tap and swipe. It saves the
@@ -97,9 +121,17 @@ node --test tests/device-agent.test.mjs
 
 The tests inject a fake `exec`, so they need no phone and no adb.
 
-## Limits of this first step
+## How the app uses it
 
-- No network client here yet. The Worker cannot reach this server; a later step adds the
-  Worker route and the tool loop.
+The browser calls this server directly. The Worker never connects to it: the local server
+makes an authenticated HTTPS verification request to the Worker, which verifies the
+complete signed action proof. Browser approval cannot substitute for that check. In the
+app, open Settings, then Phone control, paste the local agent token, and press Connect.
+The PowerShell console still requires typing `yes` for each action, and a turn runs at
+most three actions. See the main `README.md` for the full setup.
+
+## Limits
+
 - The phone screen size is not read. Use coordinates that fit the real panel.
 - One action per request. No recording, no video, no app data, no shell.
+- One phone at a time. The server listens on `127.0.0.1` only.

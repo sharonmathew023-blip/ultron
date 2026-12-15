@@ -1,0 +1,501 @@
+{
+    "Version":  1,
+    "Mode":  "Preflight",
+    "GeneratedAt":  "2026-12-15T05:58:45.0500248Z",
+    "ReadyForDeploy":  true,
+    "Checklist":  [
+                      {
+                          "Check":  "core-files-present",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "All core files present."
+                      },
+                      {
+                          "Check":  "git-secret-filename-scan",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "No secret-named files tracked/untracked."
+                      },
+                      {
+                          "Check":  "test-suite-and-dry-run",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "Tests/dry-run steps=26, failed=0"
+                      },
+                      {
+                          "Check":  "device-round-limit-cross-layer",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "3-action / round 1..3 limit enforced in Worker, browser client, and local agent."
+                      },
+                      {
+                          "Check":  "frontend-backend-compatibility",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "workerMatch=True, sriPresent=True"
+                      },
+                      {
+                          "Check":  "durable-object-migration-config",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "DEVICE_REPLAY_GUARD and device-replay-v1 declared."
+                      },
+                      {
+                          "Check":  "verify-rate-limiter-binding",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "ULTRON_DEVICE_VERIFY_LIMITER declared in wrangler.toml."
+                      },
+                      {
+                          "Check":  "cloudflare-authentication",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "Authenticated"
+                      },
+                      {
+                          "Check":  "required-worker-secrets",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "All required Worker secrets present (names verified)."
+                      },
+                      {
+                          "Check":  "production-migration-live-check",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "Live deployment history accessible; confirm Cloudflare Workers plan supports SQLite Durable Objects."
+                      },
+                      {
+                          "Check":  "rollback-readiness",
+                          "Status":  "PASS",
+                          "Critical":  true,
+                          "Detail":  "HEAD=1f7988ef774cf773b802d922874a1f08ffd05dc0, device-replay-v1 intact"
+                      }
+                  ],
+    "CriticalFailures":  [
+
+                         ],
+    "Audit":  {
+                  "Version":  1,
+                  "Mode":  "Audit",
+                  "GeneratedAt":  "2026-12-15T05:55:26.7221394Z",
+                  "RepositoryRoot":  "<REPO_ROOT>",
+                  "LogPath":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\audit-20261215-055347.jsonl",
+                  "Git":  {
+                              "Branch":  "main",
+                              "Head":  "1f7988ef774cf773b802d922874a1f08ffd05dc0",
+                              "Origin":  "https://github.com/sharonmathew023-blip/ultron.git",
+                              "Clean":  false,
+                              "Modified":  [
+                                               ".github/workflows/ci.yml",
+                                               "README.md",
+                                               "device-agent/README.md",
+                                               "device-agent/agent.js",
+                                               "device-agent/server.js",
+                                               "device-agent/smoke.mjs",
+                                               "device-bridge.js",
+                                               "index.html",
+                                               "privacy.html",
+                                               "tests/composer-regression.test.mjs",
+                                               "tests/device-agent.test.mjs",
+                                               "tests/security.test.mjs",
+                                               "worker.js",
+                                               "worker.test.mjs",
+                                               "wrangler.toml"
+                                           ],
+                              "Staged":  [
+
+                                         ],
+                              "Untracked":  [
+                                                ".wrangler/cache/wrangler-account.json",
+                                                "device-client.js",
+                                                "docs/autopilot-usage.md",
+                                                "docs/ultron-autopilot-phases.json",
+                                                "docs/unified-agent-migration-plan.md",
+                                                "feature-flags.js",
+                                                "issue-runner/Invoke-UltronIssueRunner.ps1",
+                                                "issue-runner/README.md",
+                                                "issue-runner/RepositoryInventory.ps1",
+                                                "policy-engine.js",
+                                                "tests/autopilot.test.ps1",
+                                                "tests/device-client.test.mjs",
+                                                "tests/device-contract-parity.test.mjs",
+                                                "tests/issue-runner.test.ps1",
+                                                "tests/policy-engine.test.mjs",
+                                                "tests/tool-policy-security.test.mjs",
+                                                "tests/tool-registry.test.mjs",
+                                                "tests/unified-contract-parity.test.mjs",
+                                                "tool-registry.js",
+                                                "ultron-autopilot.ps1"
+                                            ],
+                              "SecretNamedFiles":  [
+
+                                                   ]
+                          },
+                  "MissingCoreFiles":  [
+
+                                       ],
+                  "WranglerConfig":  {
+                                         "Exists":  true,
+                                         "WorkerName":  "openclaude-api",
+                                         "CompatibilityDate":  "2026-11-07",
+                                         "HasAi":  true,
+                                         "Vars":  {
+                                                      "DEFAULT_MODEL":  "gemini-3.5-flash",
+                                                      "GOOGLE_CLIENT_ID":  "299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com",
+                                                      "FALLBACK_MODELS":  "gemini-3.6-flash,gemini-flash-lite-latest",
+                                                      "ULTRON_UNIFIED_AGENT":  "0"
+                                                  },
+                                         "RateLimits":  [
+                                                            {
+                                                                "Name":  "ULTRON_USER_LIMITER",
+                                                                "NamespaceId":  "2999297784371",
+                                                                "Limit":  "10",
+                                                                "Period":  "60"
+                                                            },
+                                                            {
+                                                                "Name":  "ULTRON_IP_LIMITER",
+                                                                "NamespaceId":  "2999297784372",
+                                                                "Limit":  "30",
+                                                                "Period":  "60"
+                                                            },
+                                                            {
+                                                                "Name":  "ULTRON_DEVICE_VERIFY_LIMITER",
+                                                                "NamespaceId":  "2999297784373",
+                                                                "Limit":  "60",
+                                                                "Period":  "60"
+                                                            }
+                                                        ],
+                                         "KvNamespaces":  [
+                                                              {
+                                                                  "Binding":  "ULTRON_STATE",
+                                                                  "Id":  "310ce550e35b4bcdb0863355c14907f8"
+                                                              }
+                                                          ],
+                                         "DurableObjects":  [
+                                                                {
+                                                                    "Name":  "DEVICE_REPLAY_GUARD",
+                                                                    "ClassName":  "DeviceReplayGuard"
+                                                                }
+                                                            ],
+                                         "Migrations":  [
+                                                            {
+                                                                "Tag":  "device-replay-v1",
+                                                                "NewSqliteClasses":  "\"DeviceReplayGuard\""
+                                                            }
+                                                        ]
+                                     },
+                  "DurableObjectCompatibility":  {
+                                                     "ClassExported":  true,
+                                                     "BindingDeclared":  true,
+                                                     "MigrationDeclared":  true,
+                                                     "VerifyLimiterDeclared":  true,
+                                                     "Status":  "CONFIGURED_CHECK_PLAN_ON_DEPLOY"
+                                                 },
+                  "LocalEnvironmentPresence":  {
+                                                   "ULTRON_AGENT_TOKEN_SET":  false,
+                                                   "ULTRON_DEVICE_AGENT_VERIFY_SECRET_SET":  false
+                                               },
+                  "Cloudflare":  {
+                                     "WranglerAvailable":  true,
+                                     "Authenticated":  true,
+                                     "AccountInfo":  "Getting User settings... | 👋 You are logged in with an OAuth Token, associated with the email <owner-email@example.com>. | │ Account Name                        │ Account ID                       │ | │ <owner-email@example.com>\u0027s Account │ <cloudflare-account-id> │",
+                                     "AuthDetail":  "Authenticated",
+                                     "DeploymentsStatus":  "ok",
+                                     "Deployments":  [
+                                                         {
+                                                             "Id":  "99a3b761-83f3-4929-a992-7d075b620882",
+                                                             "CreatedOn":  "2026-12-14T19:57:09.159021Z"
+                                                         },
+                                                         {
+                                                             "Id":  "9795427b-0805-4326-98b2-92b8048f5f92",
+                                                             "CreatedOn":  "2026-12-14T19:56:45.766591Z"
+                                                         },
+                                                         {
+                                                             "Id":  "7c52e250-ca63-43bd-a0eb-fc6ae0b05b03",
+                                                             "CreatedOn":  "2026-12-12T12:10:15.370957Z"
+                                                         },
+                                                         {
+                                                             "Id":  "81f37f8e-fc42-4709-acec-cfe54c69884d",
+                                                             "CreatedOn":  "2026-12-12T12:09:25.779366Z"
+                                                         },
+                                                         {
+                                                             "Id":  "beb42465-2925-4ec0-a10e-eb795cb820b8",
+                                                             "CreatedOn":  "2026-12-12T12:03:41.468527Z"
+                                                         }
+                                                     ],
+                                     "LatestDeploymentId":  "99a3b761-83f3-4929-a992-7d075b620882",
+                                     "SecretsStatus":  "ok",
+                                     "ConfiguredSecretNames":  [
+                                                                   "ACCESS_TOKEN",
+                                                                   "COMPOSIO_API_KEY",
+                                                                   "GEMINI_API_KEY",
+                                                                   "GROQ_API_KEY",
+                                                                   "ULTRON_DEVICE_AGENT_VERIFY_SECRET",
+                                                                   "ULTRON_DEVICE_SIGNING_SECRET",
+                                                                   "ULTRON_OWNER_EMAIL"
+                                                               ],
+                                     "MissingRequiredSecrets":  [
+
+                                                                ],
+                                     "MissingOptionalSecrets":  [
+
+                                                                ]
+                                 },
+                  "ProductionHealth":  {
+                                           "Reachable":  true,
+                                           "Status":  200,
+                                           "Body":  "{\"ok\":true,\"hasKey\":true,\"hasGroqKey\":true,\"cooldownStore\":\"kv\",\"skillEngine\":\"2.0.0\",\"message\":\"OpenClaude AI proxy is running. Use POST /chat/completions.\"}",
+                                           "Error":  "",
+                                           "DurationMs":  2072
+                                       }
+              },
+    "TestSummary":  {
+                        "Version":  1,
+                        "Mode":  "Test",
+                        "GeneratedAt":  "2026-12-15T05:58:43.8807279Z",
+                        "Passed":  true,
+                        "TotalSteps":  26,
+                        "FailedCount":  0,
+                        "FailedSteps":  [
+
+                                        ],
+                        "Steps":  [
+                                      {
+                                          "Name":  "syntax-worker.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1552,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-worker_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-client.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  821,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-client_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-bridge.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  865,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-bridge_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-registry.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1702,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-registry_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-feature-flags.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  748,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-feature-flags_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-policy-engine.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  924,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-policy-engine_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-tool-registry.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1443,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-tool-registry_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-identity.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  745,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-identity_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-memory.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  809,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-memory_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-modes.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1655,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-modes_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-skill-engine.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1211,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-skill-engine_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-skill-rules.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  866,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-skill-rules_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-builtin-skills.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  975,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-builtin-skills_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-ultron-particles.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1497,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-ultron-particles_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-agent/agent.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1364,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-agent_agent_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-agent/server.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  2010,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-agent_server_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-agent/adb.js",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1078,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-agent_adb_js.log"
+                                      },
+                                      {
+                                          "Name":  "syntax-device-agent/smoke.mjs",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  773,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-syntax-device-agent_smoke_mjs.log"
+                                      },
+                                      {
+                                          "Name":  "powershell-syntax",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  0,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\test-20261215-055527.jsonl"
+                                      },
+                                      {
+                                          "Name":  "inline-scripts",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1146,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-inline-scripts.log"
+                                      },
+                                      {
+                                          "Name":  "skill-engine",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  2100,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-skill-engine.log"
+                                      },
+                                      {
+                                          "Name":  "security",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  1917,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-security.log"
+                                      },
+                                      {
+                                          "Name":  "node-unit-suites",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  28966,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-node-unit-suites.log"
+                                      },
+                                      {
+                                          "Name":  "worker-tests",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  47958,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-worker-tests.log"
+                                      },
+                                      {
+                                          "Name":  "ps-issue-runner",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  26203,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-ps-issue-runner.log"
+                                      },
+                                      {
+                                          "Name":  "wrangler-dry-run",
+                                          "ExitCode":  0,
+                                          "TimedOut":  false,
+                                          "Available":  true,
+                                          "Passed":  true,
+                                          "DurationMs":  62459,
+                                          "LogFile":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\step-20261215-055527-wrangler-dry-run.log"
+                                      }
+                                  ],
+                        "LogPath":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\test-20261215-055527.jsonl"
+                    },
+    "LogPath":  "<LOCALAPPDATA>\\ULTRON\\autopilot\\logs\\preflight-20261215-055345.jsonl"
+}
