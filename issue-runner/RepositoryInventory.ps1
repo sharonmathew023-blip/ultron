@@ -23,8 +23,8 @@ function Get-UltronRepositoryInventory {
             $full = [IO.Path]::GetFullPath($child); $prefix = $base + [IO.Path]::DirectorySeparatorChar
             if (!$full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { $skipped++; continue }
             if ($item.PSIsContainer) {
-                if ($node.Depth -eq 0 -and $name -notmatch '(?i)(secret|credential|token|private.?key)' -and $skipDirs -notcontains $name.ToLowerInvariant()) { $topDirs.Add($name) }
-                if ($skipDirs -contains $name.ToLowerInvariant()) { continue }
+                if ($name -match '(?i)(secret|credential|token|private.?key)' -or $name -match '^\.env($|\.)' -or $skipDirs -contains $name.ToLowerInvariant()) { $skipped++; continue }
+                if ($node.Depth -eq 0) { $topDirs.Add($name) }
                 if ($node.Depth -lt $MaxDepth) { $stack.Push([pscustomobject]@{Path=$full; Relative=$rel; Depth=$node.Depth+1}) } else { $limited=$true }
                 continue
             }
@@ -36,6 +36,7 @@ function Get-UltronRepositoryInventory {
             if ($rel -match '(?i)(^|/)(test|tests|__tests__)(/|$)|\.(test|spec)\.[^.]+$') {$tests.Add($rel)}
             if ($rel -match '^(index\.html|worker\.js|src/(main|index)\.[^/]+|app\.(js|ts|py))$') {$entries.Add($rel)}
             if ($lower -in @('readme.md','readme.txt','ci.yml','ci.yaml') -or $rel -match '(?i)^\.github/workflows/.*\.ya?ml$') {
+                if ($item.Length -gt 1048576) { $skipped++; continue }
                 try { $content=[IO.File]::ReadAllText($full); $lineNumber=0; foreach($line in ($content -split "`r?`n")) { $lineNumber++; if ($line -match '(?i)test|npm run|node .*test|pytest|jest|vitest|powershell') { $refs.Add(($rel + ':' + $lineNumber)) } } } catch { $skipped++ }
             }
         }

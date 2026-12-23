@@ -58,3 +58,17 @@ export function createAdbExec({ adbPath = process.env.ADB_PATH || "adb", timeout
     });
   };
 }
+
+// Read only the adb transport inventory. When no serial is configured, refuse
+// ambiguous device lists rather than allowing adb to select a different phone.
+export async function probeAdbDevice(exec, preferredSerial = "") {
+  let result;
+  try { result = await exec(["devices"]); } catch { return { ready: false, status: "adb_unavailable" }; }
+  if (!result || result.exitCode !== 0) return { ready: false, status: "adb_unavailable" };
+  const raw = Buffer.from(result.stdout || []).toString("utf8");
+  const entries = raw.split(/\r?\n/).map(line => /^([A-Za-z0-9._:-]{1,64})\s+(device|offline|unauthorized|recovery|sideload|bootloader|no permissions)(?:\s.*)?$/.exec(line.trim())).filter(Boolean);
+  const selected = preferredSerial ? entries.find(entry => entry[1] === preferredSerial) : entries.length === 1 ? entries[0] : null;
+  if (!selected) return { ready: false, status: !preferredSerial && entries.length > 1 ? "multiple_devices" : "no_device" };
+  if (selected[2] !== "device") return { ready: false, status: selected[2] === "unauthorized" ? "unauthorized" : selected[2] === "offline" ? "offline" : "not_ready" };
+  return { ready: true, status: "ready", serial: selected[1] };
+}

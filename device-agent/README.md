@@ -43,10 +43,10 @@ configuration, a rejected proof, or a network failure stops the action before th
 PowerShell approval prompt and before ADB. Never put
 this verification secret in the browser, a URL, or the repository.
 
-It runs one action at a time and answers `429` while another action is still running.
+It runs one action at a time and answers `429` while another action is still running. Signed action IDs are remembered until proof expiry (in memory; not across restarts).
 This stops two screenshots from sharing the same file on the phone.
 The local server also asks for an explicit `yes` in its PowerShell console before each
-ADB action. Browser approval alone cannot authorize the local executor. If stdin is not
+ADB action. Approval expires after 45 seconds or when the browser request is cancelled. Browser approval alone cannot authorize the local executor. If stdin is not
 available or the answer is anything other than `yes`, the action is denied.
 
 Optional settings:
@@ -54,7 +54,7 @@ Optional settings:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ULTRON_AGENT_PORT` | `8765` | Local port |
-| `ULTRON_DEVICE_SERIAL` | first device | Target one device, passed as `adb -s` |
+| `ULTRON_DEVICE_SERIAL` | one unambiguous device | Target one device, passed as `adb -s` |
 | `ULTRON_AGENT_ORIGINS` | `https://sharonmathew023-blip.github.io` | Comma-separated browser origins that may call it. Add `http://localhost:8000` to use a local copy of the site. |
 | `ADB_PATH` | `adb` | Full path to the adb program |
 
@@ -77,7 +77,7 @@ curl -s -X POST http://127.0.0.1:8765/action \
   -d '{"name":"tap","args":{"x":540,"y":1200},"proof":{"id":"'"$PROOF_ID"'","name":"device_tap","args":{"x":540,"y":1200},"round":1,"expiresAt":1800000000000,"sub":"<google-sub>","signature":"<worker-hmac-signature>"}}'
 ```
 
-`GET /health` returns the protocol version, the allowed action names and the serial.
+`GET /health` returns the protocol version, allowed action names, serial, and ADB readiness (`adbReady`, `adbStatus`). A running server alone does not mean an Android phone is authorized. If multiple devices are attached, set `ULTRON_DEVICE_SERIAL` explicitly. The approved serial is pinned for each action.
 `POST /verify` checks the Worker-signed proof against `/device/verify`.
 `POST /action` returns `{ "ok": true, "action": "...", "result": { ... } }` on success, or
 `{ "ok": false, "error": "..." }` with status 400 for a bad call, 403 for a local denial or rejected proof,

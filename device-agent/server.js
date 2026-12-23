@@ -7,7 +7,7 @@
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { createDeviceAgent, DEFAULT_ORIGINS } from "./agent.js";
-import { createAdbExec } from "./adb.js";
+import { createAdbExec, probeAdbDevice } from "./adb.js";
 
 const token = process.env.ULTRON_AGENT_TOKEN || "";
 const workerVerifySecret = process.env.ULTRON_DEVICE_AGENT_VERIFY_SECRET || "";
@@ -82,20 +82,21 @@ const isMainModule = Boolean(process.argv[1]) && import.meta.url === pathToFileU
 let server;
 if (isMainModule) {
 try {
+  if (workerVerifySecret.length < 32) throw new Error("Set ULTRON_DEVICE_AGENT_VERIFY_SECRET to the matching Worker secret (at least 32 characters).");
+  const exec = createAdbExec({ timeoutMs: 20_000 });
   server = createDeviceAgent({
-    exec: createAdbExec({ timeoutMs: 20_000 }), token, origins, serial,
+    exec, token, origins, serial, probeDevice: target => probeAdbDevice(exec, target),
     verifyAction: createWorkerVerifier(workerVerifySecret, workerUrl),
-    approveAction: async ({ name, args, serial: target }) => {
+    approveAction: async ({ name, args, serial: target, signal }) => {
       const input = createInterface({ input: process.stdin, output: process.stderr });
       try {
-        const answer = await input.question(`\nApprove phone action ${name} ${JSON.stringify(args)}${target ? ` on ${target}` : ""}? Type yes to run: `);
+        const answer = await input.question(`\nApprove phone action ${name} ${JSON.stringify(args)}${target ? ` on ${target}` : ""}? Type yes to run: `, { signal });
         return answer.trim().toLowerCase() === "yes";
       } finally { input.close(); }
     },
   });
 } catch (error) {
   console.error("Device agent did not start: " + error.message);
-  console.error("Set ULTRON_AGENT_TOKEN to at least 32 random characters.");
   process.exit(1);
 }
 

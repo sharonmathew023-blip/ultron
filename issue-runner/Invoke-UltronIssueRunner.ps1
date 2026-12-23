@@ -12,12 +12,13 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'RepositoryInventory.ps1')
 
 # Fixed allowlist: do not expose repository, label, author, or executable paths as
-# caller-controlled parameters. These paths were inspected on this machine.
+# issue-controlled parameters. Derive install paths from the local Windows
+# profile rather than a single user's hardcoded account directory.
 $script:AllowedRepository = 'sharonmathew023-blip/ultron'
 $script:AllowedOwner = 'sharonmathew023-blip'
 $script:TaskLabel = 'codex-task'
-$script:GhExe = 'C:\Program Files\GitHub CLI\gh.exe'
-$script:CodexCmd = 'C:\Users\ADMIN\AppData\Roaming\npm\codex.cmd'
+$script:GhExe = if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe' } else { 'C:\Program Files\GitHub CLI\gh.exe' }
+$script:CodexCmd = if ($env:APPDATA) { Join-Path $env:APPDATA 'npm\codex.cmd' } else { 'C:\Users\ADMIN\AppData\Roaming\npm\codex.cmd' }
 
 function New-RunnerState {
     return [pscustomobject]@{ version = 1; tasks = @() }

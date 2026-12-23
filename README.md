@@ -4,6 +4,8 @@ A browser-based AI chat app with two modes: **Chat** and **Research**. It includ
 
 **Live app:** https://sharonmathew023-blip.github.io/ultron/
 
+**Android home-screen widget:** [native companion setup and build](android-widget/README.md).
+
 ## Modes
 
 - **Chat:** everyday questions, writing, coding, and creative work.
@@ -133,7 +135,7 @@ The agent listens on `http://127.0.0.1:8765` only. It answers `GET /health`, `PO
 | --- | --- | --- |
 | `ULTRON_AGENT_TOKEN` | none (required) | Shared token, 32+ characters |
 | `ULTRON_AGENT_PORT` | `8765` | Local port |
-| `ULTRON_DEVICE_SERIAL` | first device | Target one phone, passed as `adb -s` |
+| `ULTRON_DEVICE_SERIAL` | one unambiguous device | Target one phone, passed as `adb -s` |
 | `ULTRON_AGENT_ORIGINS` | `https://sharonmathew023-blip.github.io` | Comma-separated origins allowed to call the agent. Add `http://localhost:8000` to use a local copy of the site. |
 | `ADB_PATH` | `adb` | Full path to the adb program |
 

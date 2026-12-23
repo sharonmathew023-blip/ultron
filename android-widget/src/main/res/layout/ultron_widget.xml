@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="vertical"
+    android:padding="12dp">
+    <LinearLayout android:id="@+id/widget_brand"
+        android:layout_width="match_parent" android:layout_height="28dp"
+        android:gravity="center_vertical" android:orientation="horizontal"
+        android:layout_marginBottom="5dp">
+        <ImageView android:layout_width="26dp" android:layout_height="26dp"
+            android:src="@drawable/ic_ultron" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="7dp"
+            android:fontFamily="sans-serif-medium" android:letterSpacing="0.13"
+            android:text="@string/brand" android:textColor="#F2EFE7" android:textSize="12sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="↗" android:textSize="18sp" android:textColor="#D8A880"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_ask"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:minHeight="44dp" android:gravity="center_vertical"
+        android:paddingStart="12dp" android:paddingEnd="12dp"
+        android:background="@drawable/widget_ask_bg"
+        android:fontFamily="sans-serif" android:singleLine="true" android:ellipsize="end"
+        android:text="@string/ask_ultron" android:textColor="#E7DFD3" android:textSize="16sp"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="42dp"
+        android:layout_marginTop="6dp" android:orientation="horizontal">
+        <TextView android:id="@+id/widget_chat" style="@style/WidgetAction" android:layout_marginEnd="5dp" android:text="@string/chat"/>
+        <TextView android:id="@+id/widget_research" style="@style/WidgetAction" android:layout_marginEnd="5dp" android:text="@string/research"/>
+        <TextView android:id="@+id/widget_create" style="@style/WidgetAction" android:text="@string/create"/>
+    </LinearLayout>
+</LinearLayout>
