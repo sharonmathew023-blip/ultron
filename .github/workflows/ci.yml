@@ -20,6 +20,8 @@ jobs:
         run: node --check worker.js
       - name: Check inline browser scripts
         run: node tests/inline-scripts.test.mjs
+      - name: Run Android widget shortcut tests
+        run: node --test tests/android-widget.test.mjs
       - name: Run skill engine tests
         run: node tests/skill-engine.test.mjs
       - name: Run security and fallback tests
@@ -74,3 +76,9 @@ jobs:
             Write-Error $_
             exit 1
           }
+
+      - name: Run autopilot tests with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          & .\tests\autopilot.test.ps1
+          if (-not $?) { throw 'Autopilot tests failed.' }

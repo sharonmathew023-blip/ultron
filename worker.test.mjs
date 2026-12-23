@@ -22,7 +22,7 @@ shrink("BACKOFF_MAX_MS", 100);
 shrink("MIN_ATTEMPT_MS", 50);
 shrink("TOTAL_BUDGET_MS", 5000);
 source += `
-export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, toComposioAgentStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent, normalizeComposioRedirectUrl, validateMcpArguments, verifyDeviceActionProof };
+export { callGemini, callGeminiJson, callGroqFallback, makeHealth, memCooldowns, redact, errorBody, toOpenAIStream, toPublicOpenAIStream, toComposioAgentStream, buildModelChain, readStreamTextLimited, verifyGoogleIdToken, detectImageGenerationRequest, detectImageEditRequest, userStoreKey, validateUserMemory, validateConversationArchive, isAllowedBrowseUrl, readPublicPageForAgent, normalizeComposioRedirectUrl, validateMcpArguments, verifyDeviceActionProof, createComposioMcpClient };
 export function __reset() { memCooldowns.clear(); kvCooldownCache = { at: 0, map: {} }; }
 export function __resetJwks() { googleJwksCache = null; googleJwksExpiresAt = 0; googleJwksFetchedAt = 0; googleJwksInflight = null; }
 `;
@@ -30,6 +30,49 @@ const tmpFile = path.join(here, ".worker.under-test.mjs");
 fs.writeFileSync(tmpFile, source);
 process.on("exit", () => { try { fs.unlinkSync(tmpFile); } catch {} });
 const W = await import(pathToFileURL(tmpFile).href);
+
+test("MCP consumes matching SSE responses without waiting for server EOF, and negotiates version", async () => {
+  const original = globalThis.fetch;
+  let canceled = 0;
+  const requests = [];
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const rpc = JSON.parse(init.body);
+      requests.push({ rpc, headers: init.headers, redirect: init.redirect });
+      if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
+      const result = rpc.method === "initialize" ? { protocolVersion: "2025-06-18" } : { tools: [{ name: "GITHUB_READ" }] };
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({ start(c) {
+        c.enqueue(enc.encode(': keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\n'));
+        c.enqueue(enc.encode('data: ' + JSON.stringify({ jsonrpc: '2.0', id: 999, result: {} }) + '\r\n\r\n'));
+        const msg = JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result });
+        c.enqueue(enc.encode('data: ' + msg + '\r'));
+        c.enqueue(enc.encode('\n\r\n'));
+        // Intentionally does not close: correct behavior returns the response immediately.
+      }, cancel() { canceled++; } });
+      return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'MCP-Session-Id': 'test-session' } });
+    };
+    const client = await W.createComposioMcpClient('ck_test_transport_0123456789', { deadlineAt: Date.now() + 1500 });
+    assert.deepEqual(await client.listTools(), [{ name: 'GITHUB_READ' }]);
+    assert.equal(requests[1].headers['MCP-Protocol-Version'], '2025-06-18');
+    assert.equal(requests[2].headers['MCP-Session-Id'], 'test-session');
+    assert.equal(requests.every(r => r.redirect === 'error'), true);
+    assert.equal(canceled, 2);
+  } finally { globalThis.fetch = original; }
+});
+
+test("MCP rejects mismatched and empty RPC responses, and does not leak HTTP error bodies", async () => {
+  const original = globalThis.fetch;
+  const key = 'ck_test_transport_secret_0123456789';
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 99, result: {} }));
+    await assert.rejects(W.createComposioMcpClient(key), /mismatched/);
+    globalThis.fetch = async () => new Response(null, { status: 202 });
+    await assert.rejects(W.createComposioMcpClient(key), /unreadable/);
+    globalThis.fetch = async () => new Response('reflected credential ' + key, { status: 401 });
+    await assert.rejects(W.createComposioMcpClient(key), error => error.message.includes('HTTP 401') && !error.message.includes(key));
+  } finally { globalThis.fetch = original; }
+});
 
 test("MCP arguments are checked against a strict server-side schema", () => {
   const schema = { type: "object", properties: { query: { type: "string", minLength: 1 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["query"], additionalProperties: false };
@@ -929,6 +972,8 @@ test("Composio redirect validator allows only trusted HTTPS connect.composio.dev
 
 test("e2e: /composio/connect enforces redirect allowlist and blocks untrusted URLs", async () => {
   let mockRedirectUrl = "https://connect.composio.dev/link/ln_valid";
+  let mockAccountStatus = "inactive";
+  const connectionActions = [];
   const { token } = await authSetup({
     email: "owner@example.com",
     onFetch: async (url, init) => {
@@ -936,8 +981,12 @@ test("e2e: /composio/connect enforces redirect allowlist and blocks untrusted UR
         const rpc = JSON.parse(init.body);
         if (rpc.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {} }), { status: 200, headers: { "Content-Type": "application/json", "MCP-Session-Id": "mcp-1" } });
         if (rpc.method === "notifications/initialized") return new Response("", { status: 202 });
+        if (rpc.method === "tools/list") return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array", items: { type: "object", properties: { name: { type: "string" }, action: { type: "string", enum: ["list", "add"] } }, required: ["name", "action"], additionalProperties: false } } }, required: ["toolkits"], additionalProperties: false } }] } }));
         if (rpc.method === "tools/call" && rpc.params.name === "COMPOSIO_MANAGE_CONNECTIONS") {
-          return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent: { status: "initiated", redirect_url: mockRedirectUrl } } }), { status: 200, headers: { "Content-Type": "application/json" } });
+          const action = rpc.params.arguments.toolkits[0].action;
+          connectionActions.push(action);
+          const structuredContent = action === "list" ? { status: "success", accounts: [{ status: mockAccountStatus, connected_account_id: "pending-account" }] } : { status: "initiated", connected_account_id: "pending-account", redirect_url: mockRedirectUrl };
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { structuredContent } }), { status: 200, headers: { "Content-Type": "application/json" } });
         }
       }
       throw new Error("unexpected fetch: " + url);
@@ -954,6 +1003,16 @@ test("e2e: /composio/connect enforces redirect allowlist and blocks untrusted UR
   assert.equal(okRes.status, 200);
   const okData = await okRes.json();
   assert.equal(okData.redirectUrl, "https://connect.composio.dev/link/ln_valid");
+  assert.equal(okData.connected, false, "an initiated account ID must not skip OAuth");
+  assert.equal(okData.data, undefined, "never return raw connector responses");
+  assert.deepEqual(connectionActions, ["list", "add"]);
+  const statusRequest = () => W.default.fetch(new Request("https://worker.test/composio/status", { headers: { Authorization: "Bearer " + token } }), env, { waitUntil() {} });
+  assert.equal((await (await statusRequest()).json()).connected, false, "inactive is not active");
+  mockAccountStatus = "ACTIVE";
+  assert.equal((await (await statusRequest()).json()).connected, true);
+  assert.equal((await (await W.default.fetch(connectReq(), env, { waitUntil() {} })).json()).connected, true);
+  assert.deepEqual(connectionActions.slice(-3), ["list", "list", "list"], "status and already connected never start OAuth");
+  mockAccountStatus = "inactive";
 
   for (const bad of ["https://evil.example/phish", "http://connect.composio.dev/link/x", "https://user:pass@connect.composio.dev/link/x", "javascript:alert(1)"]) {
     mockRedirectUrl = bad;

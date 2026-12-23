@@ -53,8 +53,8 @@ unchanged as `issue-N-report.json`; retry output is saved separately as
 `issue-N-retry-1-report.json`. Normal polling continues to treat the issue as a
 duplicate and never retries it automatically.
 
-The runner uses the installed executables at `C:\Program Files\GitHub CLI\gh.exe`
-and `C:\Users\ADMIN\AppData\Roaming\npm\codex.cmd`. Both are invoked by their
+The runner derives the installed executable paths from `%ProgramFiles%\GitHub CLI\gh.exe`
+and the current Windows user’s `%APPDATA%\npm\codex.cmd`. Both are invoked by their
 full paths; no PATH changes or package installation are needed. GitHub CLI must
 already be authenticated as `sharonmathew023-blip`, and Codex CLI must already be
 logged in. The runner checks that the local Git origin and the GitHub API both

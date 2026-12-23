@@ -24,10 +24,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $inventoryTestRoot 'tests/sample.test.js'), 'test')
     [IO.File]::WriteAllText((Join-Path $inventoryTestRoot '.env.local'), 'SECRET_SENTINEL')
     [IO.File]::WriteAllText((Join-Path $inventoryTestRoot 'credentials.json'), 'SECRET_SENTINEL')
+    $null = [IO.Directory]::CreateDirectory((Join-Path $inventoryTestRoot 'private-credentials'))
+    [IO.File]::WriteAllText((Join-Path $inventoryTestRoot 'private-credentials/hidden.test.js'), 'SECRET_SENTINEL')
     $inventory = Get-UltronRepositoryInventory -Root $inventoryTestRoot | ConvertFrom-Json
     Assert-True ($inventory.testFiles -contains 'tests/sample.test.js') 'inventory recognizes test files'
     Assert-True ($inventory.topLevel.files -notcontains '.env.local' -and $inventory.topLevel.files -notcontains 'credentials.json') 'sensitive filenames are excluded from top-level inventory'
     Assert-True (!(($inventory | ConvertTo-Json -Depth 8) -match 'SECRET_SENTINEL|API_TOKEN|sentinel-private-value')) 'inventory never exposes sensitive file contents'
+    Assert-True (!(($inventory | ConvertTo-Json -Depth 8) -match 'private-credentials|hidden.test.js')) 'inventory never traverses sensitive directories'
     $small = Get-UltronRepositoryInventory -Root $inventoryTestRoot -MaxOutputBytes 512
     Assert-True ([Text.Encoding]::UTF8.GetByteCount($small) -le 512) 'serialized inventory obeys output-size limit'
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {

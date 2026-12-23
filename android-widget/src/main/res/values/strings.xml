@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ULTRON Widget</string>
+    <string name="widget_name">ULTRON Quick Actions</string>
+    <string name="widget_description">Open a new ULTRON conversation in Chat, Research, or Create mode.</string>
+    <string name="brand">ULTRON</string>
+    <string name="ask_ultron">Ask ULTRON</string>
+    <string name="chat">Chat</string>
+    <string name="research">Research</string>
+    <string name="create">Create</string>
+    <string name="open_ultron">Open ULTRON</string>
+    <string name="add_widget">Add to home screen</string>
+</resources>

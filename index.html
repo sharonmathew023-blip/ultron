@@ -1306,7 +1306,7 @@ function onGoogleCredential(response) {
   try { sessionStorage.setItem(GOOGLE_SESSION_KEY, googleCredential); } catch (_) {}
   googleAccountEmail = payload.email || 'Google account';
   googleAccountName = payload.given_name || (payload.name ? payload.name.split(' ')[0] : '') || '';
-  void activateAccountWorkspace().then((epoch) => refreshConnectedAppAccess(epoch));
+  void activateAccountWorkspace().then(onWidgetWorkspaceActivated);
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
   const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
@@ -1335,7 +1335,7 @@ async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
 function restoreGoogleSessionUI() {
   if (!getGoogleCredential()) return false;
   startUltronIdleTimer();
-  void activateAccountWorkspace().then((epoch) => refreshConnectedAppAccess(epoch));
+  void activateAccountWorkspace().then(onWidgetWorkspaceActivated);
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
   const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
@@ -3503,8 +3503,7 @@ if (!state.composioSessionId) { status.textContent = 'GitHub: Not connected yet.
 status.textContent = 'Checking Composio…';
 try {
 const result = await composioRequest('/composio/status?sessionId=' + encodeURIComponent(state.composioSessionId));
-const serialized = JSON.stringify(result.data || {}).toLowerCase();
-status.textContent = serialized.includes('active') || serialized.includes('connected') ? 'GitHub connection detected.' : 'Session ready. Finish GitHub authorization if needed.';
+status.textContent = result.connected === true ? 'GitHub connection detected.' : 'Session ready. Finish GitHub authorization if needed.';
 } catch (error) { status.textContent = 'Status check failed: ' + error.message; }
 }
 function workerHeaders() {
@@ -3654,6 +3653,10 @@ async function connectDeviceAgent() {
     if (!client.setToken(tokenInput ? tokenInput.value : '')) throw new Error('Paste the full token from the agent window (32 or more characters).');
     if (tokenInput) tokenInput.value = ''; // the token must not stay in the DOM
     const info = await client.health();
+    if (info.adbReady === false) {
+      const reasons = { adb_unavailable: 'ADB is unavailable. Install Android platform tools and set ADB_PATH.', no_device: 'No Android device detected. Connect the USB cable and enable USB debugging.', multiple_devices: 'Multiple ADB devices detected. Set ULTRON_DEVICE_SERIAL to select one.', unauthorized: 'Unlock the phone and accept the USB debugging prompt.', offline: 'The Android device is offline. Reconnect it.', not_ready: 'The Android device is not ready.' };
+      throw new Error(reasons[info.adbStatus] || 'ADB is not ready.');
+    }
     deviceAgentConnected = true;
     deviceAgentSerial = info.serial || null;
     renderDeviceStatus('Phone: connected' + (info.serial ? ' (' + info.serial + ')' : '') + '. A turn uses phone tools; disconnect to use GitHub tools.');
@@ -4308,6 +4311,39 @@ a.href = URL.createObjectURL(blob);
 a.download = 'openclaude-backup.json';
 a.click();
 });
+// Native Android widget links select a public UI mode, never a prompt, tool, or credential.
+let widgetWorkspaceEpoch = null;
+function widgetLaunchMode(hash) {
+  const match = /^#widget=(chat|research|create)$/.exec(String(hash || ''));
+  return match ? match[1] : null;
+}
+function consumeWidgetLaunch() {
+  const mode = widgetLaunchMode(location.hash);
+  if (!mode || widgetWorkspaceEpoch !== accountSessionEpoch || !activeStorageKey ||
+      !getGoogleCredential() || activeAccountEmail !== (googleAccountEmail || '').trim().toLowerCase()) return false;
+  const prompt = document.getElementById('promptInput');
+  if (!prompt) return false;
+  // Do not replay the launch when the user refreshes or returns from another page.
+  history.replaceState(history.state, '', location.pathname + location.search);
+  // Never redirect an unfinished prompt, attachment or streaming turn into a different conversation.
+  if (activeRequest || prompt.value.trim() || selectedAttachments.length) {
+    showToast('Finish your current conversation or draft before starting another from the widget.');
+    return false;
+  }
+  const thread = currentThread();
+  if (!thread || thread.locked || thread.archived || thread.messages.length) createNewThread();
+  setComposerMode(mode);
+  prompt.focus();
+  return true;
+}
+function onWidgetWorkspaceActivated(epoch) {
+  if (epoch === accountSessionEpoch) {
+    widgetWorkspaceEpoch = epoch;
+    consumeWidgetLaunch();
+  }
+  return refreshConnectedAppAccess(epoch);
+}
+window.addEventListener('hashchange', consumeWidgetLaunch);
 document.getElementById('providerBadge').textContent = 'Worker';
 document.getElementById('engineStatus').textContent = 'Engine: Cloudflare Worker Ready';
 applyTheme();

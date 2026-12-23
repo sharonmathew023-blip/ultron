@@ -9,7 +9,7 @@
 //    only after its approval callback returns true. The permit is bound to the
 //    approved action and its arguments, expires quickly, and is used once.
 //  - The signed action id is reused as the agent request id, so the agent can refuse
-//    a duplicate inside its 60 second window.
+//    a duplicate until its signed proof expires.
 //  - A screenshot does not stay only on this computer. It is resized here, then sent
 //    to the Cloudflare Worker and to Google Gemini so the model can see the screen.
 (function (global) {
@@ -17,6 +17,7 @@
 
   var DEFAULT_AGENT_URL = "http://127.0.0.1:8765";
   var DEFAULT_TIMEOUT_MS = 30000;
+  var ACTION_TIMEOUT_MS = 135000; // includes local approval, device probe and ADB steps
   var MAX_ACTIONS_PER_TURN = 3;
   var MAX_SCREENSHOT_CHARS = 1900000; // the Worker rejects 2,000,000 base64 characters
   var TOKEN_HEADER = "x-ultron-agent-token";
@@ -261,7 +262,7 @@
     var headers = { "content-type": "application/json", "cache-control": "no-store" };
     headers[TOKEN_HEADER] = token;
     if (options.requestId) headers[REQUEST_ID_HEADER] = options.requestId;
-    var response;
+    var response, body = null;
     try {
       response = await global.fetch(agentBase + path, {
         method: init.method || "GET",
@@ -273,17 +274,20 @@
         cache: "no-store",
         referrerPolicy: "no-referrer",
       });
+      try { body = await response.json(); } catch (error) {
+        if (guard.stopped() || guard.timedOut()) throw error;
+        if (response.ok) throw clientError("invalid_response", "The local agent returned unreadable data.", { uncertain: path === "/action" });
+      }
     } catch (error) {
       if (guard.stopped()) throw abortError();
       if (guard.timedOut()) {
         throw clientError("timeout", "The local agent did not answer in time.", { uncertain: init.method === "POST" });
       }
+      if (error && error.code === "invalid_response") throw error;
       throw clientError("unreachable", "Could not reach the local agent at " + agentBase + ". Is it running on this computer?", { uncertain: init.method === "POST" });
     } finally {
       guard.cleanup();
     }
-    var body = null;
-    try { body = await response.json(); } catch (_) { body = null; }
     if (!response.ok) throw mapHttpError(response.status, body, path);
     return body || {};
   }
@@ -291,7 +295,7 @@
   async function health(options) {
     var body = await send("/health", { method: "GET" }, options);
     if (!body || body.ok !== true) throw clientError("agent_error", "The agent health check failed.");
-    return { ok: true, actions: Array.isArray(body.actions) ? body.actions.slice() : [], serial: body.serial || null, protocol: body.protocol };
+    return { ok: true, actions: Array.isArray(body.actions) ? body.actions.slice() : [], serial: body.serial || null, protocol: body.protocol, ...(typeof body.adbReady === "boolean" ? { adbReady: body.adbReady, adbStatus: body.adbStatus } : {}) };
   }
 
   async function verifyRequest(request, options) {
@@ -321,7 +325,7 @@
     }
     var body = await send("/action", { method: "POST", body: { name: name, args: clean, proof: proof } }, {
       signal: options.signal,
-      timeoutMs: options.timeoutMs,
+      timeoutMs: options.timeoutMs || ACTION_TIMEOUT_MS,
       requestId: requestId,
     });
     if (!body || body.ok !== true || !body.result || body.result.ok !== true) {

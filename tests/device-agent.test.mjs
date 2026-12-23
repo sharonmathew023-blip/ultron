@@ -6,7 +6,7 @@ import http from "node:http";
 import net from "node:net";
 import vm from "node:vm";
 import { createDeviceAgent, DEFAULT_ORIGINS, MIN_TOKEN_LENGTH } from "../device-agent/agent.js";
-import { createAdbExec } from "../device-agent/adb.js";
+import { createAdbExec, probeAdbDevice } from "../device-agent/adb.js";
 import { createWorkerVerifier } from "../device-agent/server.js";
 import { signDeviceAction } from "../worker.js";
 
@@ -31,7 +31,7 @@ function fakeExec(handler) {
 
 async function startAgent(options = {}) {
   const exec = options.exec || fakeExec();
-  const server = createDeviceAgent({ exec, token: TOKEN, origins: options.origins || DEFAULT_ORIGINS, serial: options.serial || "", verifyAction: options.verifyAction || (async () => true), approveAction: options.approveAction || (async () => true), ...(options.bodyTimeoutMs ? { bodyTimeoutMs: options.bodyTimeoutMs } : {}) });
+  const server = createDeviceAgent({ exec, token: TOKEN, origins: options.origins || DEFAULT_ORIGINS, serial: options.serial || "", verifyAction: options.verifyAction || (async () => true), approveAction: options.approveAction || (async () => true), ...(options.bodyTimeoutMs ? { bodyTimeoutMs: options.bodyTimeoutMs } : {}), ...(options.probeDevice ? { probeDevice: options.probeDevice } : {}), ...(options.approvalTimeoutMs ? { approvalTimeoutMs: options.approvalTimeoutMs } : {}) });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
   return {
@@ -127,6 +127,49 @@ function rawRequest(port, headers, bodyText, { end = true } = {}) {
 }
 
 const auth = { "content-type": "application/json", "x-ultron-agent-token": TOKEN };
+
+test("ADB inventory diagnoses missing, unauthorized, offline and ambiguous devices", async () => {
+  const output = listing => async argv => {
+    assert.deepEqual(argv, ['devices']);
+    return { exitCode: 0, stdout: Buffer.from('List of devices attached\r\n' + listing) };
+  };
+  assert.deepEqual(await probeAdbDevice(output('A1\tdevice\r\n')), { ready: true, status: 'ready', serial: 'A1' });
+  assert.equal((await probeAdbDevice(output(''))).status, 'no_device');
+  assert.equal((await probeAdbDevice(output('A1\tunauthorized\n'))).status, 'unauthorized');
+  assert.equal((await probeAdbDevice(output('A1\toffline\n'))).status, 'offline');
+  assert.equal((await probeAdbDevice(output('A1\tdevice\nB2\tunauthorized\n'))).status, 'multiple_devices');
+  assert.equal((await probeAdbDevice(output('A1\tdevice\nB2\tdevice\n'), 'B2')).serial, 'B2');
+  assert.equal((await probeAdbDevice(async () => ({ exitCode: -4 }))).status, 'adb_unavailable');
+});
+
+test("agent health distinguishes running server from authorized phone and pins actual device", async () => {
+  let device = { ready: false, status: 'unauthorized' };
+  let selected;
+  const agent = await startAgent({ probeDevice: async () => device, approveAction: async action => { selected = action.serial; return true; } });
+  try {
+    const health = async () => (await fetch(agent.url + '/health', { headers: auth })).json();
+    assert.equal((await health()).adbReady, false);
+    device = { ready: true, status: 'ready', serial: 'B2' };
+    assert.equal((await health()).serial, 'B2');
+    const res = await fetch(agent.url + '/action', { method: 'POST', headers: { ...auth, 'x-ultron-request-id': ACTION_ID }, body: JSON.stringify({ name: 'tap', args: { x: 1, y: 2 }, ...ACTION_PROOF('tap', { x: 1, y: 2 }) }) });
+    assert.equal(res.status, 200);
+    assert.equal(selected, 'B2');
+    assert.deepEqual(agent.exec.calls[0], ['-s', 'B2', 'shell', 'input', 'tap', '1', '2']);
+  } finally { await agent.close(); }
+});
+
+test("timed-out or cancelled local approval cannot execute ADB", async () => {
+  let signal, approve;
+  const agent = await startAgent({ approvalTimeoutMs: 40, approveAction: action => { signal = action.signal; return new Promise(resolve => { approve = resolve; }); } });
+  try {
+    const res = await fetch(agent.url + '/action', { method: 'POST', headers: { ...auth, 'x-ultron-request-id': ACTION_ID }, body: JSON.stringify({ name: 'tap', args: { x: 1, y: 2 }, ...ACTION_PROOF('tap', { x: 1, y: 2 }) }) });
+    assert.equal(res.status, 403);
+    assert.equal(signal.aborted, true);
+    approve(true); // a late approval is ignored after timeout
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(agent.exec.calls.length, 0);
+  } finally { await agent.close(); }
+});
 
 test("the agent refuses to start without a strong token", () => {
   const exec = fakeExec();

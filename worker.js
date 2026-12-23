@@ -291,23 +291,23 @@ export default {
           const input = await request.json().catch(() => ({}));
           const toolkit = String(input.toolkit || "github").toLowerCase();
           if (toolkit !== "github") return fail(400, "This connector setup currently supports GitHub only.");
-          const connected = await mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [toolkit], reinitiate_all: false });
+          const connected = await manageComposioConnection(mcp, toolkit, true);
           const rawRedirectUrl = findComposioField(connected, ["redirect_url", "redirectUrl"]);
           const safeRedirectUrl = rawRedirectUrl == null ? null : normalizeComposioRedirectUrl(String(rawRedirectUrl));
           if (rawRedirectUrl != null && String(rawRedirectUrl).trim() && !safeRedirectUrl) {
             return fail(502, "Composio returned an untrusted authorization URL.");
           }
           const connectedAccountId = findComposioField(connected, ["connected_account_id", "connectedAccountId"]);
-          const connectionState = findComposioField(connected, ["status", "state"]);
-          const isConnected = Boolean(connectedAccountId) || ["active", "connected"].includes(String(connectionState || "").toLowerCase());
-          return reply({ ok: true, connected: isConnected, redirectUrl: safeRedirectUrl, connectedAccountId, data: connected });
+          const isConnected = !safeRedirectUrl && hasActiveComposioConnection(connected);
+          return reply({ ok: true, connected: isConnected, redirectUrl: safeRedirectUrl, connectedAccountId });
         }
 
         if (request.method === "GET" && path === "/composio/status") {
           const toolkit = String(url.searchParams.get("toolkit") || "github").toLowerCase();
           if (toolkit !== "github") return fail(400, "This connector setup currently supports GitHub only.");
-          const status = await mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [toolkit], reinitiate_all: false });
-          return reply({ ok: true, data: status });
+          const status = await manageComposioConnection(mcp, toolkit, false);
+          const connected = hasActiveComposioConnection(status);
+          return reply({ ok: true, connected });
         }
         return fail(404, "Unknown Composio route.");
       } catch (error) {
@@ -693,85 +693,143 @@ function guardSkillPrompt(messages, manifest) {
 }
 
 /* ---------- skill tool execution ---------- */
+// Read only the matching JSON-RPC response; an SSE server can send notifications
+// first and keep the connection open after the response. Never wait for EOF then.
+async function readMcpResponse(response, requestId) {
+  const isMatch = message => message && message.jsonrpc === "2.0" && message.id === requestId &&
+    (Object.hasOwn(message, "result") || Object.hasOwn(message, "error"));
+  const maxBytes = 4_000_000;
+  if (!(response.headers.get("Content-Type") || "").toLowerCase().includes("text/event-stream")) {
+    let message;
+    try { message = JSON.parse(await readStreamTextLimited(response.body, maxBytes)); }
+    catch (error) { if (error.name === "AbortError" || error.code === "PAYLOAD_TOO_LARGE") throw error; throw new Error("Composio MCP returned an unreadable response."); }
+    if (!isMatch(message)) throw new Error("Composio MCP returned a mismatched JSON-RPC response.");
+    return message;
+  }
+  if (!response.body) throw new Error("Composio MCP returned no JSON-RPC response.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", data = [], bytes = 0;
+  function lineResponse(line) {
+    if (!line) {
+      const raw = data.join("\n");
+      data = [];
+      if (!raw) return null;
+      try { const message = JSON.parse(raw); return isMatch(message) ? message : null; } catch { return null; }
+    }
+    if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    return null;
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new Error("Composio MCP response exceeded the allowed size.");
+      buffer += decoder.decode(value, { stream: true });
+      // SSE uses CRLF, LF, or CR. Keep a trailing CR until its next byte arrives.
+      let match;
+      while ((match = /\r\n|\n|\r(?!$)/.exec(buffer))) {
+        const line = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
+        const message = lineResponse(line);
+        if (message) return message;
+      }
+    }
+    buffer += decoder.decode();
+    for (const line of buffer.split(/\r\n|\r|\n/)) {
+      const message = lineResponse(line);
+      if (message) return message;
+    }
+    const message = lineResponse("");
+    if (message) return message;
+    throw new Error("Composio MCP returned no matching JSON-RPC response.");
+  } finally {
+    // Cancel the response stream even when the server leaves it open.
+    try { void reader.cancel().catch(() => {}); } catch {}
+    try { reader.releaseLock(); } catch {}
+  }
+}
+
 async function createComposioMcpClient(apiKey, options = {}) {
   const endpoint = "https://connect.composio.dev/mcp";
-  const state = { sessionId: "", requestId: 0 };
+  const state = { sessionId: "", requestId: 0, protocolVersion: "2025-03-26" };
+  const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : Date.now() + 45_000;
+  const safeError = value => redact(String(value || "").split(apiKey).join("[redacted]")).slice(0, 500);
   const send = async (method, params, notification = false) => {
-    const remaining = Number.isFinite(options.deadlineAt) ? options.deadlineAt - Date.now() : 20_000;
+    const remaining = deadlineAt - Date.now();
     if (remaining < 1_000) throw new Error("Connected tool request ran out of time.");
     const payload = { jsonrpc: "2.0", ...(notification ? {} : { id: ++state.requestId }), method, ...(params === undefined ? {} : { params }) };
     const headers = {
       "Content-Type": "application/json",
       "Accept": "application/json, text/event-stream",
       "x-consumer-api-key": apiKey,
-      "MCP-Protocol-Version": "2025-03-26",
+      "MCP-Protocol-Version": state.protocolVersion,
       ...(state.sessionId ? { "MCP-Session-Id": state.sessionId } : {}),
     };
     const scoped = scopedSignal(Math.min(20_000, remaining), options.signal);
-    let response;
-    let raw = "";
     try {
-      response = await fetch(endpoint, {
-        method: "POST", headers, body: JSON.stringify(payload), signal: scoped.signal,
+      const response = await fetch(endpoint, {
+        method: "POST", headers, body: JSON.stringify(payload), signal: scoped.signal, redirect: "error",
       });
-      raw = await response.text();
+      if (!response.ok) {
+        try { void response.body?.cancel().catch(() => {}); } catch {}
+        // Do not expose upstream response bodies: they can echo credentials.
+        throw new Error("Composio MCP HTTP " + response.status + (response.status === 401 || response.status === 403 ? ": Check the Consumer API key and permissions." : "."));
+      }
+      const returnedSession = response.headers.get("MCP-Session-Id");
+      if (returnedSession) state.sessionId = returnedSession;
+      if (notification) {
+        try { void response.body?.cancel().catch(() => {}); } catch {}
+        return {};
+      }
+      const message = await readMcpResponse(response, payload.id);
+      if (message.error) throw new Error(safeError(message.error.message) || "Composio MCP request failed.");
+      if (!message.result || typeof message.result !== "object" || Array.isArray(message.result)) throw new Error("Composio MCP returned an invalid result.");
+      return message.result;
     } catch (error) {
       if (scoped.aborted() || (options.signal && options.signal.aborted)) throw new Error("Request cancelled.");
       if (scoped.timedOut()) throw new Error("Connected tool request ran out of time.");
-      throw error;
+      throw new Error(safeError(error.message) || "Composio MCP request failed.");
     } finally {
       scoped.cleanup();
     }
-    const returnedSession = response.headers.get("MCP-Session-Id");
-    if (returnedSession) state.sessionId = returnedSession;
-    if (!response.ok) {
-      let detail = raw.slice(0, 500);
-      try { const parsed = JSON.parse(raw); detail = parsed.message || parsed.error?.message || detail; } catch {}
-      throw new Error("Composio MCP HTTP " + response.status + ": " + detail);
-    }
-    if (notification || response.status === 202 || !raw.trim()) return {};
-    let message;
-    const contentType = response.headers.get("Content-Type") || "";
-    if (contentType.includes("text/event-stream")) {
-      const frames = [...raw.matchAll(/^data:\s*(.+)$/gm)].map(match => match[1].trim()).filter(Boolean);
-      for (let i = frames.length - 1; i >= 0; i--) {
-        try { message = JSON.parse(frames[i]); break; } catch {}
-      }
-    } else {
-      try { message = JSON.parse(raw); } catch { throw new Error("Composio MCP returned an unreadable response."); }
-    }
-    if (!message) throw new Error("Composio MCP returned no JSON-RPC response.");
-    if (message.error) throw new Error(message.error.message || "Composio MCP request failed.");
-    return message.result || {};
   };
 
-  await send("initialize", {
-    protocolVersion: "2025-03-26",
+  const initialized = await send("initialize", {
+    protocolVersion: state.protocolVersion,
     capabilities: {},
     clientInfo: { name: "ULTRON", version: "1.0.0" },
   });
+  if (initialized.protocolVersion !== undefined) {
+    if (!["2025-03-26", "2025-06-18", "2025-11-25"].includes(initialized.protocolVersion)) throw new Error("Composio MCP negotiated an unsupported protocol version.");
+    state.protocolVersion = initialized.protocolVersion;
+  }
   await send("notifications/initialized", undefined, true);
   return {
     request: send,
     async listTools() {
-      const tools = [];
+      const tools = [], seen = new Set();
       let cursor = "";
       for (let page = 0; page < 8; page++) {
         const result = await send("tools/list", cursor ? { cursor } : {});
-        tools.push(...(Array.isArray(result.tools) ? result.tools : []));
+        if (!Array.isArray(result.tools)) throw new Error("Composio MCP returned an invalid tool list.");
+        tools.push(...result.tools);
         cursor = result.nextCursor || "";
         if (!cursor) break;
+        if (typeof cursor !== "string" || seen.has(cursor)) throw new Error("Composio MCP returned a repeated or invalid pagination cursor.");
+        seen.add(cursor);
       }
       return tools;
     },
     async callTool(name, args) {
       const result = await send("tools/call", { name, arguments: args || {} });
       if (result.isError) {
-        const detail = (result.content || []).map(item => item.text || "").join("\n");
-        throw new Error(detail || "Composio tool " + name + " failed.");
+        const detail = (Array.isArray(result.content) ? result.content : []).map(item => item?.text || "").join("\n");
+        throw new Error(safeError(detail) || "Composio tool " + name + " failed.");
       }
       if (result.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
-      const text = (result.content || []).filter(item => item && item.type === "text").map(item => item.text || "").join("\n");
+      const text = (Array.isArray(result.content) ? result.content : []).filter(item => item && item.type === "text").map(item => item.text || "").join("\n");
       if (text) {
         try { return JSON.parse(text); } catch { return { text }; }
       }
@@ -793,6 +851,40 @@ function findComposioField(value, names, depth = 0) {
     try { return findComposioField(JSON.parse(value.text), names, depth + 1); } catch {}
   }
   return null;
+}
+
+// Status fields are exact values, not substrings like "inactive" or
+// "connected_account_id". An outer success wrapper is not proof of OAuth.
+function hasActiveComposioConnection(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 8) return false;
+  if ([value.status, value.state].some(state => typeof state === "string" && ["active", "connected"].includes(state.toLowerCase()))) return true;
+  return Object.values(value).some(child => hasActiveComposioConnection(child, depth + 1));
+}
+
+async function manageComposioConnection(mcp, toolkit, connect) {
+  // The consumer server now accepts explicit {name, action} entries. Older
+  // deployments accepted toolkit strings. Negotiate based on its advertised
+  // input schema rather than assuming a stale tool signature.
+  const tools = await mcp.listTools();
+  const schema = tools.find(tool => tool?.name === "COMPOSIO_MANAGE_CONNECTIONS")?.inputSchema;
+  if (!schema) throw new Error("Composio MCP did not expose its connection-management schema.");
+  const list = { toolkits: [{ name: toolkit, action: "list" }] };
+  let modern = false;
+  try { validateMcpArguments(schema, list); modern = true; } catch {}
+  if (modern) {
+    const accounts = await mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", list);
+    if (hasActiveComposioConnection(accounts)) return { status: "active" };
+    if (!connect) return accounts;
+    const add = { toolkits: [{ name: toolkit, action: "add" }] };
+    validateMcpArguments(schema, add);
+    return mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", add);
+  }
+  const legacy = { toolkits: [toolkit], reinitiate_all: false };
+  try { validateMcpArguments(schema, legacy); } catch { throw new Error("Composio MCP uses an unsupported connection-management schema."); }
+  // Legacy management can create OAuth links, so a status check must not call
+  // it. The explicit Connect action can still use the old API.
+  if (!connect) return { status: "unknown" };
+  return mcp.callTool("COMPOSIO_MANAGE_CONNECTIONS", legacy);
 }
 
 function validateMcpArguments(schema, args) {

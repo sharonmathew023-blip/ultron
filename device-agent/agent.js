@@ -21,7 +21,7 @@ const TOKEN_HEADER = "x-ultron-agent-token";
 const REQUEST_ID_HEADER = "x-ultron-request-id";
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const DEFAULT_BODY_TIMEOUT_MS = 10_000;
-const DEDUPE_TTL_MS = 60_000;
+const LOCAL_APPROVAL_TIMEOUT_MS = 45_000;
 const MAX_DEDUPE_ENTRIES = 200;
 
 // A request must name exactly one Host. Two Host headers can smuggle a second name
@@ -131,7 +131,7 @@ function readBody(req, timeoutMs) {
 }
 
 // Creates the HTTP server. Call server.listen(port, "127.0.0.1") to start it.
-export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, serial = "", bodyTimeoutMs = DEFAULT_BODY_TIMEOUT_MS, verifyAction = async () => false, approveAction = async () => false } = {}) {
+export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, serial = "", bodyTimeoutMs = DEFAULT_BODY_TIMEOUT_MS, verifyAction = async () => false, approveAction = async () => false, probeDevice = null, approvalTimeoutMs = LOCAL_APPROVAL_TIMEOUT_MS } = {}) {
   if (typeof exec !== "function") throw new Error("A device exec function is required.");
   if (typeof token !== "string" || token.length < MIN_TOKEN_LENGTH) {
     throw new Error("A local agent token of at least " + MIN_TOKEN_LENGTH + " characters is required.");
@@ -139,6 +139,8 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
   if (serial && !isValidSerial(serial)) throw new Error("ULTRON_DEVICE_SERIAL is not a valid device serial.");
   if (typeof verifyAction !== "function") throw new Error("A Worker action verifier is required.");
   if (typeof approveAction !== "function") throw new Error("An action approval function is required.");
+  if (probeDevice !== null && typeof probeDevice !== "function") throw new Error("Invalid ADB device probe.");
+  if (!Number.isInteger(approvalTimeoutMs) || approvalTimeoutMs < 1 || approvalTimeoutMs > 120_000) throw new Error("Invalid local approval timeout.");
   if (!Array.isArray(origins) || !origins.length || !origins.every((o) => typeof o === "string" && /^https?:\/\/[A-Za-z0-9.:\-]+$/.test(o))) {
     throw new Error("A list of allowed http(s) origins is required.");
   }
@@ -154,15 +156,18 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
   // Short-lived duplicate suppression for identical request ids. Memory only: it does
   // not survive a restart and it cannot promise exactly-once execution.
   const seenRequests = new Map();
-  const isDuplicateRequest = (id) => {
+  const claimRequest = (proof) => {
     const now = Date.now();
-    for (const [key, expiry] of seenRequests) {
-      if (expiry <= now) seenRequests.delete(key);
-    }
-    if (seenRequests.has(id)) return true;
-    seenRequests.set(id, now + DEDUPE_TTL_MS);
-    if (seenRequests.size > MAX_DEDUPE_ENTRIES) seenRequests.delete(seenRequests.keys().next().value);
-    return false;
+    for (const [key, expiry] of seenRequests) if (expiry <= now) seenRequests.delete(key);
+    if (seenRequests.has(proof.id)) return "duplicate";
+    // Never evict a still-valid signed proof to make room for a new action.
+    if (seenRequests.size >= MAX_DEDUPE_ENTRIES) return "full";
+    seenRequests.set(proof.id, proof.expiresAt);
+    return "ok";
+  };
+  const deviceStatus = async () => {
+    if (!probeDevice) return null;
+    try { return await probeDevice(serial); } catch { return { ready: false, status: "adb_unavailable" }; }
   };
 
   const server = createServer(async (req, res) => {
@@ -216,7 +221,8 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
     const path = String(req.url || "").split("?")[0];
 
     if (req.method === "GET" && path === "/health") {
-      json(res, 200, { ok: true, protocol: DEVICE_BRIDGE_PROTOCOL_VERSION, actions: DEVICE_ACTION_NAMES, serial: serial || null }, origin);
+      const device = await deviceStatus();
+      json(res, 200, { ok: true, protocol: DEVICE_BRIDGE_PROTOCOL_VERSION, actions: DEVICE_ACTION_NAMES, serial: (device && device.serial) || serial || null, ...(device ? { adbReady: device.ready === true, adbStatus: device.status } : {}) }, origin);
       return;
     }
 
@@ -296,27 +302,54 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
       json(res, 403, { ok: false, error: "The Worker did not sign this device action." }, origin);
       return;
     }
-    if (isDuplicateRequest(proof.id)) {
-      json(res, 409, { ok: false, error: "This request id was already used. Do not repeat the action." }, origin);
+    if (res.destroyed || res.writableEnded) return;
+    const claim = claimRequest(proof);
+    if (claim !== "ok") {
+      json(res, claim === "duplicate" ? 409 : 429, { ok: false, error: claim === "duplicate" ? "This request id was already used. Do not repeat the action." : "Too many signed device actions. Wait for earlier proofs to expire." }, origin);
       return;
     }
+    const device = await deviceStatus();
+    if (res.destroyed || res.writableEnded) return;
+    if (device && device.ready !== true) {
+      json(res, 503, { ok: false, error: "ADB device is not ready: " + device.status + ". Reconnect and approve USB debugging, or select one device." }, origin);
+      return;
+    }
+    const selectedSerial = (device && device.serial) || serial;
+    // If the browser stops or times out before local approval, cancel the prompt
+    // and prevent a late yes from operating the phone. Pin the approved serial.
+    const approval = new AbortController();
+    const abortApproval = () => approval.abort();
+    res.once("close", abortApproval);
+    const timer = setTimeout(abortApproval, Math.max(1, Math.min(approvalTimeoutMs, proof.expiresAt - Date.now())));
     let approved = false;
-    try { approved = await approveAction({ name, args: structuredClone(args), serial: serial || null }); } catch {}
-    if (approved !== true) {
-      json(res, 403, { ok: false, error: "The device action was not approved locally." }, origin);
+    try {
+      const cancelled = new Promise(resolve => approval.signal.addEventListener("abort", () => resolve(false), { once: true }));
+      approved = await Promise.race([cancelled, Promise.resolve().then(() => approveAction({ name, args: structuredClone(checked.args), serial: selectedSerial || null, signal: approval.signal }))]);
+    } catch {} finally {
+      clearTimeout(timer);
+      res.removeListener("close", abortApproval);
+    }
+    if (res.destroyed || res.writableEnded) return;
+    if (approved !== true || approval.signal.aborted) {
+      json(res, 403, { ok: false, error: "The device action was not approved locally or approval expired." }, origin);
       return;
     }
-    // The PowerShell prompt can remain open long enough for the signed action to
-    // expire. Verify once more immediately before ADB, independently of browser state.
+    // Recheck signature and expiry immediately before ADB, and never begin a
+    // new action if the response connection has already been cancelled.
+    if (!proofMatchesAction(proof, name, checked.args, requestId)) {
+      json(res, 403, { ok: false, error: "The Worker-signed action expired." }, origin);
+      return;
+    }
     try { verified = await verifyAction(structuredClone(proof)); } catch (error) {
       sendVerifyError(res, origin, error);
       return;
     }
-    if (verified !== true) {
-      json(res, 403, { ok: false, error: "The Worker did not sign this device action." }, origin);
+    if (res.destroyed || res.writableEnded) return;
+    if (verified !== true || !proofMatchesAction(proof, name, checked.args, requestId)) {
+      json(res, 403, { ok: false, error: "The Worker did not sign this device action or it expired." }, origin);
       return;
     }
-    const result = await runDeviceAction(name, args, exec, { serial });
+    const result = await runDeviceAction(name, checked.args, exec, { serial: selectedSerial });
     json(res, result.ok ? 200 : 502, result, origin);
   }
 
