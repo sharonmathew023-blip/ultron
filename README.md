@@ -83,6 +83,7 @@ Set secrets. Never put provider credentials in browser code or commit them:
 wrangler secret put GEMINI_API_KEY
 wrangler secret put ULTRON_OWNER_EMAIL
 wrangler secret put ULTRON_DEVICE_SIGNING_SECRET
+wrangler secret put ULTRON_DEVICE_AGENT_VERIFY_SECRET
 wrangler secret put COMPOSIO_API_KEY
 ```
 
@@ -100,9 +101,15 @@ wrangler deploy
 
 For GitHub Pages, configure the repository's Pages source to deploy from `main` and the repository root. A push to `main` updates the live page; the Worker keeps the version it was last deployed with.
 
+## GitHub through Composio MCP
+
+1. Configure the Worker with the owner email and a Composio **Consumer API key** (`ck_...`) in `COMPOSIO_API_KEY`. Keep the key in Worker Secrets. A platform key will fail authentication.
+2. Sign in with the owner Google account. Open **Settings → App connectors → Check status**. If disconnected, select **Connect GitHub** and authorize GitHub MCP (`github_mcp`). Return to ULTRON and check status again.
+3. In regular Chat with phone control disconnected, ask “List the branches of sharonmathew023-blip/ultron.” ULTRON allows only reviewed read operations. A status check by itself never opens an authorization link.
+
 ## Android device agent
 
-The browser can control an Android phone that is connected by USB to your own computer. The browser runs every phone action. The Worker never connects to your computer: it only signs the action and checks the result.
+Open ULTRON in a browser on the computer with the USB phone. The local agent runs ADB. The Worker signs actions and verifies results. The agent contacts the Worker to check each signature.
 
 Actions: open an app, take a screenshot, tap one point, swipe between two points. There is no shell action.
 
@@ -111,29 +118,23 @@ Actions: open an app, take a screenshot, tap one point, swipe between two points
 Run this on the computer that has the phone on USB.
 
 1. Install Node.js 22+ and the Android platform tools (`adb`), then enable USB debugging on the phone. Confirm that `adb devices` shows the phone as `device`.
-2. Start the agent with a token of 32 or more random characters:
+2. Set the shared verification secret in the agent environment and start it with a separate random local token. See [the agent setup](device-agent/README.md) for how to keep credentials out of shell history.
 
 ```powershell
-# Windows PowerShell
-$env:ULTRON_AGENT_TOKEN = "<paste 32+ random characters you made>"
-$env:ULTRON_DEVICE_AGENT_VERIFY_SECRET = "<paste the same 32+ char verify secret as Worker>"
+# PowerShell, after setting the two environment variables
 node device-agent/server.js
-```
-
-```bash
-# macOS or Linux
-ULTRON_AGENT_TOKEN="<paste 32+ random characters you made>" ULTRON_DEVICE_AGENT_VERIFY_SECRET="<paste the same 32+ char verify secret as Worker>" node device-agent/server.js
 ```
 
 The agent listens on `http://127.0.0.1:8765` only. It answers `GET /health`, `POST /verify`, and `POST /action`, and it refuses another `Host`, another origin, or a wrong token.
 
-3. In the app, open Settings → Phone control, paste the same token, and press Connect. The token is kept in browser memory only. It is cleared on disconnect, sign-out, and page close.
+3. From another terminal with the same local token, run `node device-agent/smoke.mjs --check`. This checks ADB readiness without running any phone actions. Sign in as the owner, open Settings → Phone control, paste the local token, and press Connect. The token is kept in browser memory only. It is cleared on disconnect, sign-out, and page close.
 
 ### Agent environment variables
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ULTRON_AGENT_TOKEN` | none (required) | Shared token, 32+ characters |
+| `ULTRON_AGENT_TOKEN` | none (required) | Local token shared only with this browser, 32+ characters |
+| `ULTRON_DEVICE_AGENT_VERIFY_SECRET` | none (required) | Same verification secret as the Worker, distinct from the local token |
 | `ULTRON_AGENT_PORT` | `8765` | Local port |
 | `ULTRON_DEVICE_SERIAL` | one unambiguous device | Target one phone, passed as `adb -s` |
 | `ULTRON_AGENT_ORIGINS` | `https://sharonmathew023-blip.github.io` | Comma-separated origins allowed to call the agent. Add `http://localhost:8000` to use a local copy of the site. |
@@ -142,7 +143,7 @@ The agent listens on `http://127.0.0.1:8765` only. It answers `GET /health`, `PO
 ### Limits and approval
 
 - At most **3 phone actions per turn**.
-- **Every action requires two approvals.** After the Worker proof is checked, the browser dialog names the action; the local PowerShell console then requires typing `yes` before ADB runs.
+- **Every action requires two approvals.** After the Worker proof is checked, the browser dialog names the action; the local PowerShell console then requires typing `yes` within 45 seconds before ADB runs.
 - Stop cancels a pending question and stops the turn. An action that has already started on the phone may still finish.
 - An action is never retried automatically. A timeout is reported as uncertain, because the phone may have run it already.
 - Screenshots do not stay only on your computer. They are resized in the browser, then sent to the Cloudflare Worker and to Google Gemini so the model can see the screen. ULTRON does not store them, but they do leave your computer.

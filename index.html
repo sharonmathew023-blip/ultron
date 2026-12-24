@@ -1156,7 +1156,7 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 </div>
 <p id="connectorStatus" style="font-size:0.75rem; color:var(--text-muted);">GitHub: Not connected</p>
 </div>
-<div class="field-group" style="border-top:1px solid var(--border-hairline); padding-top:14px;">
+<div class="field-group" id="phoneControlSection" style="display:none; border-top:1px solid var(--border-hairline); padding-top:14px;">
 <label>Phone control (local agent)</label>
 <p style="font-size:0.75rem; color:var(--text-muted);">Runs on this computer only. The token stays in this tab's memory. It is never sent to Cloudflare and is never saved. While connected, a turn uses phone tools instead of GitHub tools. Screenshots do not stay only on this computer: they are sent to Cloudflare and Google Gemini.</p>
 <div class="field-group">
@@ -1165,7 +1165,7 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 </div>
 <div class="field-group">
 <label for="deviceTokenInput">Agent token</label>
-<input type="password" id="deviceTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste the token from the agent window" />
+<input type="password" id="deviceTokenInput" autocomplete="off" spellcheck="false" placeholder="Paste your local agent token" />
 </div>
 <div style="display:flex; gap:8px; flex-wrap:wrap;">
 <button class="footer-btn" type="button" id="deviceConnectBtn">Connect</button>
@@ -1205,7 +1205,7 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 <script src="./skill-rules.js?v=skill-engine-2"></script>
 <script src="./builtin-skills.js?v=skill-engine-2"></script>
 <script src="./skill-engine.js?v=skill-engine-2"></script>
-<script src="./device-client.js?v=device-2"></script>
+<script src="./device-client.js?v=device-3"></script>
 <script>
 const GOOGLE_CLIENT_ID = '299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com';
 let googleCredential = null;
@@ -1213,6 +1213,7 @@ const GOOGLE_SESSION_KEY = 'ultron_google_id_token_v1';
 let googleAccountEmail = '';
 let googleAccountName = '';
 let connectedAppsAvailable = false;
+let phoneWorkerReady = false;
 let currentComposerMode = 'chat';
 let webSearchEnabled = false;
 function setComposerMode(mode) {
@@ -1253,6 +1254,7 @@ function getGoogleCredential() {
   if (!googleCredential) return null;
   const payload = decodeGooglePayload(googleCredential);
   if (!payload || !payload.exp || payload.exp <= Math.floor(Date.now()/1000)) {
+    if (typeof deviceAgentConnected !== 'undefined') disconnectDeviceAgent();
     googleCredential = null;
     googleAccountEmail = '';
     googleAccountName = '';
@@ -1314,23 +1316,35 @@ function onGoogleCredential(response) {
   document.getElementById('googleSignInError').textContent='';
 }
 async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
+  if (expectedEpoch !== accountSessionEpoch) return;
   connectedAppsAvailable = false;
+  phoneWorkerReady = false;
   const section = document.getElementById('appConnectorsSection');
+  const phoneSection = document.getElementById('phoneControlSection');
+  if (phoneSection) phoneSection.style.display = 'none';
   if (section) section.style.display = 'none';
   const credential = getGoogleCredential();
   if (!credential) return;
   try {
     const base = normalizeWorkerUrl(state.workerUrl).replace(/\/chat\/completions\/?$/, '');
-    const response = await fetch(base + '/account/access', { headers: { Authorization: 'Bearer ' + credential } });
+    const response = await fetch(base + '/account/access', { headers: { Authorization: 'Bearer ' + credential }, redirect: 'error', signal: AbortSignal.timeout(15000) });
     const data = await response.json().catch(() => ({}));
     if (expectedEpoch !== accountSessionEpoch) return;
     connectedAppsAvailable = response.ok && data.connectedAppsAvailable === true;
+    phoneWorkerReady = connectedAppsAvailable && data.deviceConfigured === true;
   } catch (_) {
     if (expectedEpoch !== accountSessionEpoch) return;
     connectedAppsAvailable = false;
   }
   if (expectedEpoch !== accountSessionEpoch) return;
   if (section) section.style.display = connectedAppsAvailable ? '' : 'none';
+  if (phoneSection) phoneSection.style.display = connectedAppsAvailable ? '' : 'none';
+  if (!connectedAppsAvailable) return;
+  if (!phoneWorkerReady) renderDeviceStatus('Phone: configure both device secrets and the replay guard on the Worker, then reload.', true);
+  if (state.composioSessionId || state.githubAuthorizationPending) {
+    state.composioSessionId = '';
+    await checkConnectorStatus();
+  }
 }
 function restoreGoogleSessionUI() {
   if (!getGoogleCredential()) return false;
@@ -1591,6 +1605,12 @@ let userMemoryFacts = [];
 let memoryLoadedForAccount = '';
 function clearAccountTransientRuntime() {
   accountSessionEpoch++;
+  disconnectDeviceAgent();
+  if (typeof connectorAttempt !== 'undefined') connectorAttempt++;
+  const phoneSection = document.getElementById('phoneControlSection');
+  if (phoneSection) phoneSection.style.display = 'none';
+  const connectorStatus = document.getElementById('connectorStatus');
+  if (connectorStatus) connectorStatus.textContent = 'GitHub: Not connected';
   if (typeof activeRequest !== 'undefined' && activeRequest) {
     try { activeRequest.abort(); } catch (_) {}
     activeRequest = null;
@@ -3298,7 +3318,8 @@ let lastReplyModel = '';
 // A server-side setup problem (for example a rejected API key). Retrying or switching models cannot fix it.
 function isSetupProblem(message) {
   const text = String(message || '');
-  return /GEMINI_API_KEY/.test(text) && /API key/i.test(text);
+  return (/GEMINI_API_KEY/.test(text) && /API key/i.test(text))
+    || /Composio|device tools|device action|device replay|local device verification|owner access is not configured/i.test(text);
 }
 function imageBlobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -3468,7 +3489,10 @@ const headers = { 'Content-Type': 'application/json' };
 const credential = getGoogleCredential();
 if (!credential) throw new Error('Sign in with Google to use connected apps.');
 headers.Authorization = 'Bearer ' + credential;
-const response = await fetch(base + route, { method: payload ? 'POST' : 'GET', headers, body: payload ? JSON.stringify(payload) : undefined });
+const response = await fetch(base + route, {
+  method: payload ? 'POST' : 'GET', headers, body: payload ? JSON.stringify(payload) : undefined,
+  redirect: 'error', signal: AbortSignal.timeout(50000)
+});
 const data = await response.json().catch(() => ({}));
 if (!response.ok) { const detail = data.error?.message || data.error || data.message || data; const readable = typeof detail === 'string' ? detail : JSON.stringify(detail); throw new Error((readable && readable !== '{}' ? readable : 'HTTP ' + response.status) + ' (HTTP ' + response.status + ')'); }
 return data;
@@ -3485,26 +3509,54 @@ if (url.port && url.port !== '443') throw new Error('Composio authorization URL 
 if (!COMPOSIO_REDIRECT_ORIGINS.has(url.origin)) throw new Error('Composio authorization URL origin is not trusted.');
 return url.toString();
 }
+let connectorAttempt = 0;
+function setGithubConnection(connected, pending = false) {
+  // Only a verified connection enables MCP. Never persist an OAuth URL or a real session token.
+  state.composioSessionId = connected ? 'consumer-mcp' : '';
+  state.githubAuthorizationPending = pending;
+  if (threadStorageReady) writeWorkspaceMetadata();
+  else saveState();
+}
 async function connectGithub() {
-const status = document.getElementById('connectorStatus');
-const button = document.getElementById('connectGithubBtn');
-button.disabled = true; status.textContent = 'Preparing secure GitHub connection…';
-try {
-if (!state.composioSessionId) { const session = await composioRequest('/composio/session', {}); state.composioSessionId = session.sessionId; saveState(); }
-const link = await composioRequest('/composio/connect', { sessionId: state.composioSessionId, toolkit: 'github' });
-if (link.connected) { status.textContent = 'GitHub is already connected.'; button.disabled = false; return; }
-const safeRedirectUrl = validateComposioRedirectUrl(link.redirectUrl);
-status.textContent = 'Opening GitHub authorization…'; window.location.href = safeRedirectUrl;
-} catch (error) { status.textContent = 'Connector error: ' + error.message; button.disabled = false; }
+  const status = document.getElementById('connectorStatus');
+  const button = document.getElementById('connectGithubBtn');
+  const workspace = state;
+  const attempt = ++connectorAttempt;
+  button.disabled = true;
+  status.textContent = 'Preparing secure GitHub connection…';
+  try {
+    const session = await composioRequest('/composio/session', {});
+    if (workspace !== state || attempt !== connectorAttempt) return;
+    const link = await composioRequest('/composio/connect', { sessionId: session.sessionId, toolkit: 'github' });
+    if (workspace !== state || attempt !== connectorAttempt) return;
+    if (link.connected === true) {
+      setGithubConnection(true);
+      status.textContent = 'GitHub is connected.';
+      return;
+    }
+    const safeRedirectUrl = validateComposioRedirectUrl(link.redirectUrl);
+    setGithubConnection(false, true);
+    status.textContent = 'Finish GitHub authorization, then check status here.';
+    window.location.href = safeRedirectUrl;
+  } catch (error) {
+    if (workspace === state && attempt === connectorAttempt) status.textContent = 'Connector error: ' + error.message;
+  } finally { button.disabled = false; }
 }
 async function checkConnectorStatus() {
-const status = document.getElementById('connectorStatus');
-if (!state.composioSessionId) { status.textContent = 'GitHub: Not connected yet. Tap Connect GitHub.'; return; }
-status.textContent = 'Checking Composio…';
-try {
-const result = await composioRequest('/composio/status?sessionId=' + encodeURIComponent(state.composioSessionId));
-status.textContent = result.connected === true ? 'GitHub connection detected.' : 'Session ready. Finish GitHub authorization if needed.';
-} catch (error) { status.textContent = 'Status check failed: ' + error.message; }
+  const status = document.getElementById('connectorStatus');
+  const button = document.getElementById('checkConnectorsBtn');
+  const workspace = state;
+  const attempt = ++connectorAttempt;
+  button.disabled = true;
+  status.textContent = 'Checking GitHub…';
+  try {
+    const result = await composioRequest('/composio/status');
+    if (workspace !== state || attempt !== connectorAttempt) return;
+    setGithubConnection(result.connected === true);
+    status.textContent = result.connected === true ? 'GitHub is connected.' : 'GitHub is disconnected. Tap Connect GitHub.';
+  } catch (error) {
+    if (workspace === state && attempt === connectorAttempt) status.textContent = 'Status check failed: ' + error.message;
+  } finally { button.disabled = false; }
 }
 function workerHeaders() {
 const headers = { 'Content-Type': 'application/json' };
@@ -3629,6 +3681,8 @@ function renderSlashMenu(){
 // the DOM after entry, a log, or a Cloudflare request.
 let deviceAgentConnected = false;
 let deviceAgentSerial = null;
+let deviceConnectController = null;
+let deviceTurnSignal = null;
 
 function getDeviceClient() { return window.ULTRONDeviceClient || null; }
 
@@ -3645,32 +3699,54 @@ async function connectDeviceAgent() {
   const urlInput = document.getElementById('deviceAgentUrlInput');
   const tokenInput = document.getElementById('deviceTokenInput');
   const connectBtn = document.getElementById('deviceConnectBtn');
+  const value = tokenInput ? tokenInput.value : '';
+  if (tokenInput) tokenInput.value = '';
   if (!client) { renderDeviceStatus('Phone: the local client did not load. Reload the page.', true); return; }
+  if (!connectedAppsAvailable || !phoneWorkerReady || !getGoogleCredential()) {
+    renderDeviceStatus('Phone: sign in as owner and check the device configuration on the Worker.', true);
+    return;
+  }
+  disconnectDeviceAgent();
+  const controller = new AbortController();
+  deviceConnectController = controller;
   if (connectBtn) connectBtn.disabled = true;
-  renderDeviceStatus('Phone: connecting to the local agent…');
+  renderDeviceStatus('Phone: checking the local agent and ADB…');
   try {
     client.setAgentUrl(urlInput ? urlInput.value : '');
-    if (!client.setToken(tokenInput ? tokenInput.value : '')) throw new Error('Paste the full token from the agent window (32 or more characters).');
-    if (tokenInput) tokenInput.value = ''; // the token must not stay in the DOM
-    const info = await client.health();
+    if (!client.setToken(value)) throw new Error('Paste the full local token (32 or more characters without spaces).');
+    const info = await client.health({ signal: controller.signal });
+    if (controller.signal.aborted) return;
     if (info.adbReady === false) {
       const reasons = { adb_unavailable: 'ADB is unavailable. Install Android platform tools and set ADB_PATH.', no_device: 'No Android device detected. Connect the USB cable and enable USB debugging.', multiple_devices: 'Multiple ADB devices detected. Set ULTRON_DEVICE_SERIAL to select one.', unauthorized: 'Unlock the phone and accept the USB debugging prompt.', offline: 'The Android device is offline. Reconnect it.', not_ready: 'The Android device is not ready.' };
       throw new Error(reasons[info.adbStatus] || 'ADB is not ready.');
     }
+    if (info.adbReady !== true || typeof info.serial !== 'string' || !info.serial) {
+      throw new Error('Update and restart the local agent so it can check the USB connection.');
+    }
     deviceAgentConnected = true;
-    deviceAgentSerial = info.serial || null;
-    renderDeviceStatus('Phone: connected' + (info.serial ? ' (' + info.serial + ')' : '') + '. A turn uses phone tools; disconnect to use GitHub tools.');
+    deviceAgentSerial = info.serial;
+    renderDeviceStatus('Phone: connected' + (info.serial ? ' (' + info.serial + ')' : '') + '. Disconnect to use GitHub tools.');
   } catch (error) {
-    deviceAgentConnected = false;
-    deviceAgentSerial = null;
+    if (controller.signal.aborted) return;
     client.clearToken();
     renderDeviceStatus('Phone: ' + (error && error.message ? error.message : 'connection failed.'), true);
   } finally {
-    if (connectBtn) connectBtn.disabled = false;
+    if (controller === deviceConnectController) {
+      deviceConnectController = null;
+      if (connectBtn) connectBtn.disabled = false;
+    }
   }
 }
 
 function disconnectDeviceAgent() {
+  if (deviceConnectController) deviceConnectController.abort();
+  deviceConnectController = null;
+  if (deviceTurnSignal && activeRequest?.signal === deviceTurnSignal) activeRequest.abort();
+  if (cancelPendingDeviceApproval) closeChatActionModal();
+  const tokenInput = document.getElementById('deviceTokenInput');
+  if (tokenInput) tokenInput.value = '';
+  const connectBtn = document.getElementById('deviceConnectBtn');
+  if (connectBtn) connectBtn.disabled = false;
   const client = getDeviceClient();
   if (client) client.clearToken();
   deviceAgentConnected = false;
@@ -3706,7 +3782,9 @@ function requestDeviceApproval(request, signal) {
     if (signal && signal.aborted) { finish(false); return; }
     openChatActionModal({
       title: 'Allow this phone action?',
-      description: label + '. It runs on your computer. An action that has already started cannot be undone.',
+      description: label + (deviceAgentSerial ? ' on ' + deviceAgentSerial : '') + '. '
+        + (request.name === 'device_screenshot' ? 'This shares the screen with Cloudflare and Google Gemini. ' : '')
+        + 'After Allow once, type yes in the agent terminal within 45 seconds. A started action cannot be undone.',
       confirmLabel: 'Allow once',
       onSubmit: () => { finish(true); return true; },
       onClose: () => finish(false)
@@ -3738,8 +3816,7 @@ function encodePhoneScreenshot(pngBase64, maxSide) {
   });
 }
 
-function addDeviceNotice(text) {
-  const thread = currentThread();
+function addDeviceNotice(thread, text) {
   if (!thread) return;
   thread.messages.push({ role: 'assistant', content: text, deviceNotice: true });
   saveState();
@@ -3753,6 +3830,8 @@ async function requestWorkerReplyWithDevices(endpoint, messages, signal, onStatu
   if (!deviceAgentConnected || !client || !client.hasToken()) {
     return requestWorkerReply(endpoint, messages, signal, onStatus, onChunk, toolSession, skillManifest);
   }
+  const thread = currentThread();
+  deviceTurnSignal = signal;
   let run;
   try {
   run = await client.runDeviceLoop({
@@ -3776,10 +3855,13 @@ async function requestWorkerReplyWithDevices(endpoint, messages, signal, onStatu
       }
     },
     approve: requestDeviceApproval,
-    runAction: (name, args, options) => client.runAction(name, args, options),
+    runAction: (name, args, options) => {
+      onStatus('Waiting for yes in the local agent terminal…');
+      return client.runAction(name, args, options);
+    },
     prepareScreenshot: png => client.resizeScreenshot(png, { maxChars: client.MAX_SCREENSHOT_CHARS, encode: encodePhoneScreenshot }),
     onResult: (request, result) => {
-      addDeviceNotice('Phone: ' + client.describeRequest(request) + (result.ok ? ' — done.' : ' — failed: ' + (result.error || 'unknown error')));
+      addDeviceNotice(thread, 'Phone: ' + client.describeRequest(request) + (result.ok ? ' — done.' : ' — failed: ' + (result.error || 'unknown error')));
     }
   });
   } catch (error) {
@@ -3787,6 +3869,8 @@ async function requestWorkerReplyWithDevices(endpoint, messages, signal, onStatu
       return 'The phone may have run that action, but the agent did not confirm it. I stopped and did not retry. Check the phone screen before you ask again.';
     }
     throw error;
+  } finally {
+    if (deviceTurnSignal === signal) deviceTurnSignal = null;
   }
   // Stop while the approval question is open is a cancellation, not a reply.
   if (run.cancelled && signal && signal.aborted) {
@@ -3932,7 +4016,7 @@ if (sendEpoch !== accountSessionEpoch) return;
 browserContext = '\n\nBROWSER INSPECTION NOTE: ULTRON could not retrieve the URL: ' + browseError.message + '. Explain this specific limitation and continue with any information the user provided.';
 }
 }
-const toolSession = connectedAppsAvailable && skillTools.includes('github.read')
+const toolSession = connectedAppsAvailable && skillTools.includes('github.read') && !webSearchEnabled
   ? (String(state.composioSessionId || '').trim() || null)
   : null;
 statusEl.textContent = skillStatus + 'Connecting to Cloudflare Worker…';
@@ -4036,7 +4120,7 @@ const failureText = String(error && error.message || '');
 const accountOrLimitFailure = /\b401\b|\b403\b|\b429\b|sign.?in|rate.?limit|message limit|unauthorized|forbidden|quota|billing/i.test(failureText);
 const actionableInputFailure = /\b413\b|payload too large|request too long|conversation too long|context length|too many tokens|invalid request|missing|required|not configured|worker url|failed to fetch|network|cors|unsupported|permission/i.test(failureText);
 const isSubstantialTask = prompt.length >= 350 || (prompt.length >= 160 && /\b(build|implement|develop|create|design|write|generate|analyze|research|refactor|debug|automate|plan|complete)\b/i.test(prompt)) || /\b(full project|entire project|whole codebase|multi[- ]step|step[- ]by[- ]step|from scratch|large task)\b/i.test(prompt);
-if (accountOrLimitFailure || actionableInputFailure) {
+if (accountOrLimitFailure || actionableInputFailure || error?.code || /Composio|phone action|device tools/i.test(failureText)) {
   replyText = failureText || "**Couldn't complete the request**\n\nPlease check your sign-in, usage limit, or request details and try again.";
 } else if (isSubstantialTask) {
   replyText = 'Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk 😭';
@@ -4259,7 +4343,6 @@ document.getElementById('googleSignOutBtn').addEventListener('click', async () =
   googleAccountEmail = '';
   googleAccountName = '';
   connectedAppsAvailable = false;
-  disconnectDeviceAgent();
   const connectorSection = document.getElementById('appConnectorsSection');
   if (connectorSection) connectorSection.style.display = 'none';
   activeAccountEmail = '';
@@ -4294,7 +4377,14 @@ document.getElementById('saveSettingsBtn').addEventListener('click', () => {
     showToast(error.message || 'Invalid Worker URL.');
     return;
   }
+  const workerChanged = state.workerUrl !== validatedWorkerUrl;
   state.workerUrl = validatedWorkerUrl;
+  if (workerChanged) {
+    connectorAttempt++;
+    disconnectDeviceAgent();
+    setGithubConnection(false);
+    void refreshConnectedAppAccess();
+  }
   document.getElementById('workerUrlInput').value = validatedWorkerUrl;
     state.systemPrompt = document.getElementById('sysPromptInput').value.trim() || defaultState.systemPrompt;
   state.unhingedMode = Boolean(document.getElementById('unhingedModeToggle')?.checked);

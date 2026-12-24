@@ -292,7 +292,7 @@ test("only three actions run per turn", async () => {
     runAction: async () => { runs += 1; return { ok: true, action: "tap", exitCode: 0 }; },
     sendRound: async () => {
       index += 1;
-      return { kind: "device", request: { ...FRAME, id: "dev-" + String(index).padStart(8, "0") + "-2222-3333-4444-555555555555" } };
+      return { kind: "device", request: { ...FRAME, round: Math.min(index, 3), id: "dev-" + String(index).padStart(8, "0") + "-2222-3333-4444-555555555555" } };
     },
   });
   assert.equal(runs, 3);
@@ -456,4 +456,45 @@ test("valid rounds 1, 2, 3 succeed sequentially and verifyRequest propagates 429
   });
   unavailable.client.setToken(TOKEN);
   await assert.rejects(unavailable.client.verifyRequest(SMALL_FRAME), (err) => err.code === "agent_error" && err.status === 503);
+});
+
+test("refuses the wrong protocol and incomplete agent capabilities", async () => {
+  for (const info of [{ protocol: 99, actions: ["tap"] }, { protocol: 1, actions: ["screenshot"] }]) {
+    const { client, calls } = load({ fetchImpl: async () => jsonResponse({ ok: true, ...info }) });
+    client.setToken(TOKEN);
+    await assert.rejects(client.health(), e => e.code === "incompatible");
+    assert.equal(calls[0].init.redirect, "error");
+    client.setAgentUrl("http://localhost:8766");
+    assert.equal(client.hasToken(), false);
+  }
+});
+
+test("verification failure is never reported as a possibly executed phone action", async () => {
+  const { client } = load({ verifyImpl: async () => { throw new Error("offline"); } });
+  client.setToken(TOKEN);
+  await assert.rejects(client.verifyRequest(FRAME), error => error.code === "unreachable" && !error.uncertain);
+});
+
+test("stale rounds cannot be approved and mismatched action responses cannot report success", async () => {
+  const { client, calls } = load({
+    fetchImpl: async () => jsonResponse({ ok: true, action: "swipe", result: { action: "swipe", ok: true, exitCode: 0 } }),
+  });
+  client.setToken(TOKEN);
+  const run = request => client.runDeviceLoop({ approve: async () => true, sendRound: async () => ({ kind: "device", request }) });
+  await assert.rejects(run({ ...FRAME, round: 2 }), e => e.code === "invalid_frame");
+  assert.equal(calls.length, 0);
+  await assert.rejects(run(FRAME), e => e.code === "bad_result" && e.uncertain);
+  assert.equal(calls.length, 2);
+});
+
+test("a stalled response body times out and never retries the command", async () => {
+  const { client, calls } = load({ fetchImpl: async (_, init) => ({
+    ok: true,
+    json: () => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")))),
+  }) });
+  client.setToken(TOKEN);
+  const permit = await approvedPermit(client);
+  await assert.rejects(client.runAction("tap", FRAME.args, { ...permit, requestId: FRAME.id, timeoutMs: 30 }),
+    e => e.code === "timeout" && e.uncertain);
+  assert.equal(calls.filter(call => call.url.endsWith("/action")).length, 1);
 });

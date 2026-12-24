@@ -21,27 +21,29 @@ adb as an argument list, never as a shell string.
 Requirements: Node.js 22+, the Android platform tools (`adb`), USB debugging on the
 phone, and one authorised device (`adb devices` shows it as `device`).
 
-```bash
-# Windows PowerShell
-$env:ULTRON_AGENT_TOKEN = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 48 | % {[char]$_})
+Use three different values. The Worker alone holds the signing secret.
+The agent and Worker share the verification secret. The browser gets only
+the local agent token. Both local values must be at least 32 characters.
+Keep them out of shell history, chat and source control.
+
+On Windows with PowerShell, run these commands from the repository root.
+The prompt asks for the existing Worker verification secret. The generated
+token goes to your clipboard for **Settings → Phone control**. Clear the
+clipboard after pasting the token.
+
+```powershell
+$env:ULTRON_DEVICE_AGENT_VERIFY_SECRET = [System.Net.NetworkCredential]::new('', (Read-Host 'Worker verification secret' -AsSecureString)).Password
+$env:ULTRON_AGENT_TOKEN = node -p "require('crypto').randomBytes(36).toString('base64url')"
+Set-Clipboard -Value $env:ULTRON_AGENT_TOKEN
 node device-agent/server.js
 ```
 
-```bash
-# macOS or Linux
-ULTRON_AGENT_TOKEN="$(node -e "console.log(require('crypto').randomBytes(36).toString('base64url'))")" node device-agent/server.js
-```
+On macOS or Linux, set `ULTRON_DEVICE_AGENT_VERIFY_SECRET` and a separate
+`ULTRON_AGENT_TOKEN` through your secret manager, then run `node device-agent/server.js`.
 
-Keep the token out of git and out of chat. The server refuses to start without a token
-of 32 characters or more. It also refuses a malformed device serial.
-
-The local server must also verify each Worker-signed action. Set
-`ULTRON_DEVICE_AGENT_VERIFY_SECRET` to a separate random value of at least 32 characters
-both as a Cloudflare Worker Secret and in this local PowerShell session. The agent posts
-the complete proof to the configured ULTRON Worker `/device/verify` endpoint. Missing
-configuration, a rejected proof, or a network failure stops the action before the
-PowerShell approval prompt and before ADB. Never put
-this verification secret in the browser, a URL, or the repository.
+The agent checks the signed action with the Worker at `/device/verify`
+before the terminal prompt and again after approval. If verification fails,
+the agent refuses the action.
 
 It runs one action at a time and answers `429` while another action is still running. Signed action IDs are remembered until proof expiry (in memory; not across restarts).
 This stops two screenshots from sharing the same file on the phone.
@@ -77,7 +79,7 @@ curl -s -X POST http://127.0.0.1:8765/action \
   -d '{"name":"tap","args":{"x":540,"y":1200},"proof":{"id":"'"$PROOF_ID"'","name":"device_tap","args":{"x":540,"y":1200},"round":1,"expiresAt":1800000000000,"sub":"<google-sub>","signature":"<worker-hmac-signature>"}}'
 ```
 
-`GET /health` returns the protocol version, allowed action names, serial, and ADB readiness (`adbReady`, `adbStatus`). A running server alone does not mean an Android phone is authorized. If multiple devices are attached, set `ULTRON_DEVICE_SERIAL` explicitly. The approved serial is pinned for each action.
+`GET /health` returns the protocol version, allowed action names, serial, and ADB readiness (`adbReady`, `adbStatus`). A running server alone does not mean an Android phone is authorized. If multiple devices are attached, set `ULTRON_DEVICE_SERIAL` explicitly. The first ready device stays selected until you restart the agent. To switch phones, restart the agent and reconnect in Settings.
 `POST /verify` checks the Worker-signed proof against `/device/verify`.
 `POST /action` returns `{ "ok": true, "action": "...", "result": { ... } }` on success, or
 `{ "ok": false, "error": "..." }` with status 400 for a bad call, 403 for a local denial or rejected proof,
@@ -86,31 +88,30 @@ Device text from adb is never sent back. A screenshot leaves no file on the phon
 temp file is deleted even when the read step fails. The PNG does go to the browser, then
 to the Cloudflare Worker and Google Gemini when the model reads it.
 
-## Check all four actions with the phone
+## Check the USB connection
 
-Start the server in one window (with `ULTRON_AGENT_TOKEN` and `ULTRON_DEVICE_AGENT_VERIFY_SECRET`),
-then run the smoke check in another window with the same `ULTRON_AGENT_TOKEN` plus
-`ULTRON_DEVICE_SIGNING_SECRET` (matching the Worker secret so the smoke script can sign valid proofs; never store this secret in browser code or git):
+In a second PowerShell window at the repository root, paste the local
+agent token into the masked prompt. This checks `GET /health` only.
 
-```bash
-# Windows PowerShell
-$env:ULTRON_AGENT_TOKEN = "the same value as the server"
-$env:ULTRON_DEVICE_SIGNING_SECRET = "the Worker ULTRON_DEVICE_SIGNING_SECRET"
-node device-agent/smoke.mjs
+```powershell
+$env:ULTRON_AGENT_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'Local agent token' -AsSecureString)).Password
+node device-agent/smoke.mjs --check
 ```
 
-```bash
-# macOS or Linux
-ULTRON_AGENT_TOKEN="the same value" ULTRON_DEVICE_SIGNING_SECRET="the Worker secret" node device-agent/smoke.mjs
-```
+If you changed the port, set `ULTRON_AGENT_URL` to the matching loopback
+origin. For `unauthorized`, unlock the phone and accept the USB debugging
+prompt. For `offline`, reconnect the cable. For `adb_unavailable`, check
+`ADB_PATH` and restart the agent.
 
-It prints PASS or FAIL for health, screenshot, open_app, tap and swipe. It saves the
-screenshot to your temp folder and exits with code 1 if any check fails. The default is
-the YouTube app and a tap at 540,1200. Give other values like this:
+A passing check confirms the local connection only. To check the deployed
+Worker too, open ULTRON on the same computer and ask it to open Android
+Settings. Verify the action and phone in both prompts before approving.
+Keep the Worker signing secret off the PC.
 
-```bash
-node device-agent/smoke.mjs com.android.settings 540 1400
-```
+The optional full smoke script without `--check` is for isolated test
+deployments with a matching test signing key and a disposable device.
+It saves a screenshot in the temp directory, opens an app, taps and swipes.
+Each action still needs terminal approval.
 
 ## Unit tests
 
@@ -119,7 +120,7 @@ node --test tests/device-bridge.test.mjs
 node --test tests/device-agent.test.mjs
 ```
 
-The tests inject a fake `exec`, so they need no phone and no adb.
+These tests use simulated ADB responses and need no USB phone.
 
 ## How the app uses it
 
