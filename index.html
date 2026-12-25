@@ -12,7 +12,9 @@
 <link rel="stylesheet" href="./skill-engine.css?v=skill-engine-3">
 <link rel="stylesheet" href="./styles.css?v=2026.12.25.1">
 <style>
-.google-signin-slot{width:min(100%,320px)}
+/* Google's light iframe includes transparent padding outside its button. */
+.google-signin-slot{width:min(100%,320px);color-scheme:only light;border-radius:24px;overflow:hidden}
+.google-signin-slot:focus-within{outline:2px solid var(--accent-ink);outline-offset:4px}
 #sendBtn.send-btn{display:inline-flex!important;align-items:center!important;justify-content:center!important;visibility:visible!important;opacity:1!important}
 @media(max-width:860px){#sendBtn.send-btn{display:inline-flex!important}}
 </style>
