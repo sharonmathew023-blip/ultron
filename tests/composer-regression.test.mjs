@@ -200,7 +200,7 @@ test("formatMarkdown preserves special $-replacement tokens inside inline code s
 });
 
 test("account switch and sign-out clear previous-account memory, timers, attachments, and ignore stale async replies", async () => {
-  const accountSnippet = html.match(/let accountSessionEpoch = 0;[\s\S]*?console\.warn\('ULTRON cloud archive restore failed:', error\.message\);\n  \}\n\}/)?.[0];
+  const accountSnippet = html.match(/let accountSessionEpoch = 0;[\s\S]*?(?=\nfunction saveState\(\))/)?.[0];
   const signOutSnippet = html.match(/document\.getElementById\('googleSignOutBtn'\)\.addEventListener\('click', async \(\) => \{[\s\S]*?showGoogleLogin\('You have signed out\.'\);\n\}\);/)?.[0];
   assert.ok(accountSnippet && signOutSnippet, "expected account runtime and sign-out snippets in index.html");
 
@@ -217,7 +217,7 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
   const abortController = new AbortController();
 
   const ctx = {
-    URL,
+    URL, URLSearchParams, AbortSignal, TextEncoder,
     structuredClone,
     console,
     crypto: { randomUUID: () => "uuid-1" },
@@ -269,6 +269,7 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
     readStoredState: () => structuredClone(ctx.defaultState),
     initializeThreadStorage: async () => {},
     flushThreadSave: () => {},
+    restoreWorkspacePreferences: () => {},
     renderSidebar: () => {},
     renderChat: () => {},
     renderAttachmentPreview: () => { attachmentPreviewRendered++; },
@@ -330,4 +331,82 @@ test("account switch and sign-out clear previous-account memory, timers, attachm
   assert.equal(ctx.activeAccountEmail, "");
   assert.equal(timers.size, 0);
   assert.ok(deviceDisconnects >= 1, "sign-out must clear the phone agent token");
+});
+
+function browserFunction(name) {
+  const source = html.match(new RegExp("(?:async )?function " + name + "\\([^\\n]*?\\) \\{[\\s\\S]*?\\n\\}"))?.[0];
+  assert.ok(source, name + " exists");
+  return source;
+}
+
+test("cloud backup keeps newest chats, excludes locked chats and respects Unicode byte limits", () => {
+  const state = { threads: Array.from({ length: 55 }, (_, i) => ({
+    id: "t" + i, messages: [{ role: "user", content: "message" }]
+  })) };
+  state.threads[0].locked = true;
+  const ctx = { state, TextEncoder };
+  vm.runInNewContext(browserFunction("makeCloudArchive"), ctx);
+  let backup = ctx.makeCloudArchive();
+  assert.equal(backup.threads.length, 40);
+  assert.equal(backup.threads[0].id, "t1");
+  assert.equal(backup.threads.at(-1).id, "t40");
+  state.threads[1].messages = Array.from({ length: 130 }, (_, i) =>
+    ({ role: "assistant", content: i + " " + "മ".repeat(16000) }));
+  backup = ctx.makeCloudArchive();
+  assert.ok(Buffer.byteLength(JSON.stringify(backup)) <= 119100);
+  assert.match(backup.threads[0].messages.at(-1).content, /^129 /);
+  assert.equal(state.threads[1].messages.length, 130);
+});
+
+test("cloud restore merges missing records without deleting recent local conversations", async () => {
+  const state = { activeThreadId: "t0", threads: Array.from({ length: 45 }, (_, i) => ({ id: "t" + i })) };
+  const ctx = {
+    state, accountSessionEpoch: 1, activeAccountEmail: "fake@example.test", googleAccountEmail: "fake@example.test",
+    getGoogleCredential: () => "fake", archiveSyncPending: false, threadStorageReady: false,
+    cloudStoreRequest: async () => ({ conversations: { threads: [{ id: "t0" }, { id: "remote" }] } }),
+    writeWorkspaceMetadata: () => {}, renderSidebar: () => {}, renderChat: () => {}
+  };
+  vm.runInNewContext(browserFunction("restoreCloudArchive"), ctx);
+  await ctx.restoreCloudArchive();
+  assert.equal(state.threads.length, 46);
+  assert.equal(state.threads[0].id, "t0");
+  assert.equal(state.threads.at(-1).id, "remote");
+  assert.equal(state.activeThreadId, "t0");
+  assert.equal(ctx.archiveRestorePending, false);
+});
+
+test("regeneration preserves the original image, later turns and any pending draft", () => {
+  const thread = { messages: [{ role: "user", content: "original" }, { imagePrompt: "new sketch" }, { content: "later" }] };
+  const input = { value: "my draft" };
+  let sends = 0;
+  const ctx = { activeRequest: null, currentThread: () => thread, selectedAttachments: [],
+    document: { getElementById: () => input }, updateComposerAction() {}, showToast() {}, handleSend() { sends++; } };
+  vm.runInNewContext(browserFunction("regenerateChatImage"), ctx);
+  ctx.regenerateChatImage(1);
+  assert.equal(input.value, "my draft");
+  assert.equal(sends, 0);
+  input.value = "";
+  ctx.regenerateChatImage(1);
+  assert.equal(input.value, "new sketch");
+  assert.equal(sends, 1);
+  assert.equal(thread.messages.length, 3);
+  assert.equal(thread.messages.at(-1).content, "later");
+});
+
+test("the mode control synchronizes Research, accessibility state and the prompt", () => {
+  const modes = ["chat", "research", "create"].map(mode => ({
+    dataset: { mode }, classList: { toggle() {} }, setAttribute(k,v) { this[k] = v; }
+  }));
+  const prompt = {};
+  const ctx = {
+    document: { querySelectorAll: () => modes, getElementById: id => id === "webSearchToggle" ? modes[1] : prompt }
+  };
+  vm.runInNewContext(browserFunction("setComposerMode"), ctx);
+  for (const mode of ["research", "create", "chat", "invalid"]) {
+    ctx.setComposerMode(mode);
+    assert.equal(ctx.webSearchEnabled, mode === "research");
+    assert.equal(modes.filter(button => button["aria-pressed"] === "true").length, 1);
+    assert.equal(ctx.currentComposerMode, mode === "invalid" ? "chat" : mode);
+    assert.equal(/research/i.test(prompt.placeholder), mode === "research");
+  }
 });

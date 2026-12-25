@@ -2039,3 +2039,17 @@ test("device integration: browser, loopback agent and Worker complete a signed t
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
   }
 });
+
+test("public health identifies the UI release without exposing connector settings or credentials", async () => {
+  const page = fs.readFileSync(path.join(here, "index.html"), "utf8");
+  const release = page.match(/<meta name="ultron-release" content="([^"]+)"/)?.[1];
+  assert.ok(release);
+  const env = { GEMINI_API_KEY: "sentinel-key", COMPOSIO_API_KEY: "sentinel-connector", ULTRON_OWNER_EMAIL: "owner@example.test" };
+  const response = await W.default.fetch(new Request("https://worker.test/health"), env, { waitUntil() {} });
+  assert.equal(response.status, 200);
+  const info = await response.json();
+  assert.equal(info.ok, true);
+  assert.equal(info.release, release);
+  assert.equal(info.hasKey, true);
+  for (const value of Object.values(env)) assert.ok(!JSON.stringify(info).includes(value));
+});

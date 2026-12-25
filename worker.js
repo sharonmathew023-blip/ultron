@@ -16,7 +16,7 @@
 //   BROWSE_ALLOWED_HOSTS comma-separated exact hostnames allowed by the owner-only page reader
 //
 // Routes:
-//   GET  /health            -> { ok, hasKey, hasGroqKey, cooldownStore, skillEngine }
+//   GET  /health            -> { ok, release, hasKey, hasGroqKey, cooldownStore, skillEngine }
 //   GET  /models            -> OpenAI-style model list
 //   POST /chat/completions  -> streams the reply (Google sign-in required)
 //   POST /browse            -> owner only: reads a public HTTPS page
@@ -339,7 +339,7 @@ export default {
     }
 
     if (request.method === "GET" && (path === "" || path === "/health")) {
-      return reply({ ok: true, hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "OpenClaude AI proxy is running. Use POST /chat/completions." });
+      return reply({ ok: true, release: "2026.12.25.1", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
     }
 
     if (request.method === "GET" && path.endsWith("/models")) {

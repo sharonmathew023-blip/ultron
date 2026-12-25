@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 78" fill="none" stroke-linecap="round">
+  <g id="pulse" stroke="#c75071" stroke-width="1.25">
+    <path opacity=".36" d="M4 40 C38 40 54 42 77 38 S108 33 132 41 S153 40 167 40"/>
+    <path opacity=".5" d="M8 40 C48 40 62 46 81 36 S109 28 125 40 S151 41 167 40"/>
+    <path opacity=".65" d="M22 40 C59 40 69 53 87 34 S109 23 122 39 S151 41 167 40"/>
+    <path opacity=".8" d="M34 40 C62 40 79 60 94 30 S113 24 125 40 S151 42 167 40"/>
+    <path d="M40 40 C69 40 88 64 101 29 S119 24 130 40 S152 42 167 40"/>
+    <path opacity=".7" d="M57 40 C83 41 96 71 109 29 S126 24 137 40 S151 41 167 40"/>
+    <path opacity=".55" d="M62 40 C90 40 104 73 117 31 S134 28 142 40 S152 41 167 40"/>
+    <path opacity=".38" d="M71 40 C98 40 115 72 126 34 S144 34 149 39 S158 40 167 40"/>
+    <path opacity=".26" d="M89 40 C106 40 124 66 135 36 S151 41 167 40"/>
+  </g>
+  <use href="#pulse" transform="translate(420 78) scale(-1 -1)"/>
+</svg>

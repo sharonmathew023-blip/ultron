@@ -104,7 +104,7 @@ For GitHub Pages, configure the repository's Pages source to deploy from `main` 
 ## GitHub through Composio MCP
 
 1. Configure the Worker with the owner email and a Composio **Consumer API key** (`ck_...`) in `COMPOSIO_API_KEY`. Keep the key in Worker Secrets. A platform key will fail authentication.
-2. Sign in with the owner Google account. Open **Settings → App connectors → Check status**. If disconnected, select **Connect GitHub** and authorize GitHub MCP (`github_mcp`). Return to ULTRON and check status again.
+2. Sign in with the owner Google account. Open **Settings → Connections → GitHub → Check status**. If disconnected, select **Connect GitHub** and authorize GitHub MCP (`github_mcp`). Return to ULTRON and check status again.
 3. In regular Chat with phone control disconnected, ask “List the branches of sharonmathew023-blip/ultron.” ULTRON allows only reviewed read operations. A status check by itself never opens an authorization link.
 
 ## Android device agent
@@ -127,7 +127,7 @@ node device-agent/server.js
 
 The agent listens on `http://127.0.0.1:8765` only. It answers `GET /health`, `POST /verify`, and `POST /action`, and it refuses another `Host`, another origin, or a wrong token.
 
-3. From another terminal with the same local token, run `node device-agent/smoke.mjs --check`. This checks ADB readiness without running any phone actions. Sign in as the owner, open Settings → Phone control, paste the local token, and press Connect. The token is kept in browser memory only. It is cleared on disconnect, sign-out, and page close.
+3. From another terminal with the same local token, run `node device-agent/smoke.mjs --check`. This checks ADB readiness without running any phone actions. Sign in as the owner, open Settings → Connections → Android phone, paste the local token, and press Connect. The token is kept in browser memory only. It is cleared on disconnect, sign-out, and page close.
 
 ### Agent environment variables
 

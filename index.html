@@ -2,1001 +2,26 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="ultron-release" content="2026.12.25.1" />
 <title>ULTRON — AI Workspace</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='280 350 520 315'%3E%3Crect x='280' y='350' width='520' height='315' fill='%230b0b0c'/%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M299 655 476 656 537 577 597 656 780 656 610 444 539 362Z M517 553 504 570 458 619 369 618 468 502Z M563 552 608 499 710 621 618 622Z M536 427 581 472 539 521 499 470Z'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Oxanium:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-:root {
---bg-canvas: #faf9f5;
---bg-surface: #f0eee6;
---bg-elevated: #e8e6dc;
---bg-input: #ffffff;
---text-primary: #141413;
---text-secondary: #4d4c48;
---text-muted: #87867f;
---border-hairline: #d1cfc5;
---accent-terracotta: #c96442;
---accent-hover: #b55535;
---user-bubble: #e8e6dc;
---font-serif: "Newsreader", Georgia, serif;
---font-sans: "Plus Jakarta Sans", -apple-system, sans-serif;
---font-mono: "JetBrains Mono", monospace;
---radius-sm: 8px;
---radius-md: 12px;
---radius-lg: 18px;
---radius-pill: 999px;
---z-sidebar: 40;
---z-artifact: 50;
---z-modal: 60;
-}
-[data-theme="dark"] {
---bg-canvas: #141413;
---bg-surface: #1e1e1c;
---bg-elevated: #2a2a27;
---bg-input: #222220;
---text-primary: #faf9f5;
---text-secondary: #b0aea5;
---text-muted: #87867f;
---border-hairline: #30302e;
---accent-terracotta: #d97757;
---accent-hover: #c96442;
---user-bubble: #2a2a27;
-}
-* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-body {
-background: var(--bg-canvas);
-color: var(--text-primary);
-font-family: var(--font-sans);
-height: 100dvh;
-display: flex;
-overflow: hidden;
-transition: background 0.2s ease, color 0.2s ease;
-}
-.app-shell { display: flex; width: 100%; height: 100dvh; position: relative; }
-.sidebar {
-width: 280px;
-background: var(--bg-surface);
-border-right: 1px solid var(--border-hairline);
-display: flex;
-flex-direction: column;
-z-index: var(--z-sidebar);
-transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-flex-shrink: 0;
-}
-.sidebar-header {
-padding: 16px;
-display: flex;
-align-items: center;
-justify-content: space-between;
-border-bottom: 1px solid var(--border-hairline);
-}
-.brand-title {
-font-family: var(--font-serif);
-font-size: 1.35rem;
-font-weight: 500;
-letter-spacing: -0.02em;
-display: flex;
-align-items: center;
-gap: 8px;
-}
-.badge-foss {
-font-family: var(--font-mono);
-font-size: 0.65rem;
-background: var(--accent-terracotta);
-color: #faf9f5;
-padding: 2px 6px;
-border-radius: var(--radius-sm);
-text-transform: uppercase;
-}
-.new-chat-btn {
-margin: 12px 16px;
-padding: 10px 14px;
-background: var(--accent-terracotta);
-color: #faf9f5;
-border: none;
-border-radius: var(--radius-md);
-font-family: var(--font-sans);
-font-weight: 500;
-font-size: 0.9rem;
-display: flex;
-align-items: center;
-gap: 8px;
-cursor: pointer;
-transition: background 0.15s;
-}
-.new-chat-btn:hover { background: var(--accent-hover); }
-.nav-tabs { display: flex; padding: 0 16px 8px; gap: 6px; }
-.nav-tab {
-flex: 1;
-padding: 6px 10px;
-font-size: 0.8rem;
-border-radius: var(--radius-sm);
-background: transparent;
-color: var(--text-secondary);
-border: 1px solid transparent;
-cursor: pointer;
-font-family: var(--font-sans);
-}
-.nav-tab.active {
-background: var(--bg-elevated);
-color: var(--text-primary);
-border-color: var(--border-hairline);
-font-weight: 500;
-}
-.search-box {
-margin: 4px 16px 10px;
-padding: 8px 12px;
-background: var(--bg-canvas);
-border: 1px solid var(--border-hairline);
-border-radius: var(--radius-sm);
-color: var(--text-primary);
-font-size: 0.85rem;
-font-family: var(--font-sans);
-}
-.thread-list {
-flex: 1;
-overflow-y: auto;
-padding: 4px 12px;
-display: flex;
-flex-direction: column;
-gap: 4px;
-}
-.thread-item {
-padding: 10px 12px;
-border-radius: var(--radius-sm);
-cursor: pointer;
-display: flex;
-align-items: center;
-justify-content: space-between;
-color: var(--text-secondary);
-font-size: 0.88rem;
-transition: background 0.15s;
-}
-.thread-item:hover, .thread-item.active {
-background: var(--bg-elevated);
-color: var(--text-primary);
-}
-.thread-title {
-white-space: nowrap;
-overflow: hidden;
-text-overflow: ellipsis;
-max-width: 190px;
-}
-.delete-thread-btn {
-background: none;
-border: none;
-color: var(--text-muted);
-cursor: pointer;
-font-size: 0.85rem;
-padding: 2px 6px;
-border-radius: 4px;
-}
-.delete-thread-btn:hover { color: #e5534b; background: rgba(229,83,75,0.1); }
-.star-thread-btn { background:none;border:0;color:var(--text-muted);cursor:pointer;font-size:1rem;padding:2px 5px;border-radius:4px; }
-.star-thread-btn:hover { color:var(--accent-terracotta);background:var(--bg-elevated); }
-.sidebar-footer {
-padding: 12px 16px;
-border-top: 1px solid var(--border-hairline);
-display: flex;
-flex-direction: column;
-gap: 8px;
-}
-.footer-btn {
-padding: 9px 12px;
-border-radius: var(--radius-sm);
-border: 1px solid var(--border-hairline);
-background: var(--bg-canvas);
-color: var(--text-primary);
-font-size: 0.84rem;
-cursor: pointer;
-display: flex;
-align-items: center;
-justify-content: space-between;
-font-family: var(--font-sans);
-}
-.main-view {
-flex: 1;
-display: flex;
-flex-direction: column;
-height: 100dvh;
-min-width: 0;
-}
-.topbar {
-height: 56px;
-padding: 0 16px;
-border-bottom: 1px solid var(--border-hairline);
-display: flex;
-align-items: center;
-justify-content: space-between;
-background: var(--bg-canvas);
-flex-shrink: 0;
-}
-.icon-btn {
-min-width: 40px;
-min-height: 40px;
-border-radius: var(--radius-sm);
-border: 1px solid transparent;
-background: transparent;
-color: var(--text-primary);
-display: inline-flex;
-align-items: center;
-justify-content: center;
-cursor: pointer;
-}
-.icon-btn:hover { background: var(--bg-surface); border-color: var(--border-hairline); }
-.model-selector {
-padding: 6px 12px;
-border-radius: var(--radius-pill);
-background: var(--bg-surface);
-border: 1px solid var(--border-hairline);
-color: var(--text-primary);
-font-family: var(--font-sans);
-font-size: 0.85rem;
-font-weight: 500;
-cursor: pointer;
-max-width: 65vw;
-}
-.chat-scroll {
-flex: 1;
-overflow-y: auto;
-padding: 24px 16px 32px;
-scroll-behavior: smooth;
-}
-.chat-container {
-max-width: 740px;
-margin: 0 auto;
-display: flex;
-flex-direction: column;
-gap: 24px;
-}
-.hero-empty {
-margin: 6vh auto 24px;
-text-align: center;
-max-width: 560px;
-}
-.hero-spark {
-color: var(--accent-terracotta);
-font-size: 2.2rem;
-margin-bottom: 12px;
-}
-.hero-greeting {
-font-family: var(--font-serif);
-font-size: 2.1rem;
-font-weight: 500;
-line-height: 1.2;
-margin-bottom: 10px;
-}
-.hero-sub {
-color: var(--text-secondary);
-font-size: 0.95rem;
-margin-bottom: 24px;
-}
-.starter-grid {
-display: grid;
-grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-gap: 10px;
-text-align: left;
-}
-.starter-card {
-padding: 14px;
-border-radius: var(--radius-md);
-background: var(--bg-surface);
-border: 1px solid var(--border-hairline);
-cursor: pointer;
-transition: transform 0.12s, border-color 0.12s;
-}
-.starter-card:hover {
-transform: translateY(-2px);
-border-color: var(--accent-terracotta);
-}
-.starter-card h4 { font-size: 0.88rem; margin-bottom: 4px; color: var(--text-primary); }
-.starter-card p { font-size: 0.78rem; color: var(--text-muted); }
-.msg-row { display: flex; flex-direction: column; gap: 6px; }
-.msg-user {
-align-self: flex-end;
-background: var(--user-bubble);
-color: var(--text-primary);
-padding: 12px 16px;
-border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
-max-width: 85%;
-font-size: 0.96rem;
-line-height: 1.5;
-border: 1px solid var(--border-hairline);
-}
-.msg-assistant {
-align-self: flex-start;
-width: 100%;
-font-family: var(--font-serif);
-font-size: 1.06rem;
-line-height: 1.65;
-color: var(--text-primary);
-}
-.msg-assistant p { margin-bottom: 12px; }
-.msg-assistant pre {
-font-family: var(--font-mono);
-font-size: 0.84rem;
-line-height: 1.5;
-background: var(--bg-surface);
-border: 1px solid var(--border-hairline);
-border-radius: var(--radius-md);
-padding: 14px;
-overflow-x: auto;
-margin: 12px 0;
-}
-.artifact-pill {
-display: inline-flex;
-align-items: center;
-gap: 10px;
-margin-top: 8px;
-padding: 10px 14px;
-background: var(--bg-surface);
-border: 1px solid var(--border-hairline);
-border-radius: var(--radius-md);
-font-family: var(--font-sans);
-font-size: 0.86rem;
-color: var(--text-primary);
-cursor: pointer;
-}
-.artifact-pill:hover { border-color: var(--accent-terracotta); }
-.composer-wrap {
-padding: 12px 16px 18px;
-background: var(--bg-canvas);
-border-top: 1px solid var(--border-hairline);
-}
-.composer-box {
-max-width: 740px;
-margin: 0 auto;
-background: var(--bg-input);
-border: 1px solid var(--border-hairline);
-border-radius: var(--radius-lg);
-padding: 10px 14px;
-display: flex;
-flex-direction: column;
-gap: 8px;
-box-shadow: 0 4px 20px rgba(0,0,0,0.06);
-}
-.composer-textarea {
-width: 100%;
-border: none;
-background: transparent;
-color: var(--text-primary);
-font-family: var(--font-sans);
-font-size: 0.96rem;
-resize: none;
-outline: none;
-max-height: 140px;
-min-height: 44px;
-}
-.composer-actions { display: flex; align-items: center; justify-content: space-between; }
-.composer-status { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-muted); }
-.send-btn {
-background: var(--accent-terracotta);
-color: #faf9f5;
-border: none;
-border-radius: var(--radius-md);
-padding: 8px 16px;
-font-weight: 500;
-font-size: 0.86rem;
-cursor: pointer;
-}
-.send-btn:hover { background: var(--accent-hover); }
-.artifact-pane {
-width: 440px;
-background: var(--bg-surface);
-border-left: 1px solid var(--border-hairline);
-display: none;
-flex-direction: column;
-z-index: var(--z-artifact);
-}
-.artifact-pane.open { display: flex; }
-.artifact-header {
-height: 56px;
-padding: 0 16px;
-border-bottom: 1px solid var(--border-hairline);
-display: flex;
-align-items: center;
-justify-content: space-between;
-}
-.artifact-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-.artifact-iframe { flex: 1; border: none; background: #fff; width: 100%; }
-.artifact-code {
-flex: 1;
-padding: 16px;
-overflow: auto;
-font-family: var(--font-mono);
-font-size: 0.82rem;
-white-space: pre-wrap;
-display: none;
-}
-.modal-backdrop {
-position: fixed;
-inset: 0;
-background: rgba(0,0,0,0.6);
-display: none;
-align-items: center;
-justify-content: center;
-z-index: var(--z-modal);
-padding: 16px;
-}
-.modal-backdrop.open { display: flex; }
-.modal-card {
-background: var(--bg-surface);
-border: 1px solid var(--border-hairline);
-border-radius: var(--radius-lg);
-max-width: 480px;
-width: 100%;
-padding: 24px;
-display: flex;
-flex-direction: column;
-gap: 14px;
-}
-.modal-card h3 { font-family: var(--font-serif); font-size: 1.4rem; font-weight: 500; }
-.field-group { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
-.field-group input, .field-group textarea {
-padding: 10px;
-border-radius: var(--radius-sm);
-border: 1px solid var(--border-hairline);
-background: var(--bg-canvas);
-color: var(--text-primary);
-font-family: var(--font-mono);
-font-size: 0.82rem;
-}
-@media (max-width: 860px) {
-.sidebar {
-position: fixed;
-left: 0; top: 0; bottom: 0;
-transform: translateX(-100%);
-}
-.sidebar.open { transform: translateX(0); }
-.artifact-pane { position: fixed; inset: 0; width: 100%; }
-}
-
-/* OpenClaude slate + periwinkle theme */
-:root{--bg-canvas:#f3f5fa;--bg-surface:#e9edf5;--bg-elevated:#dfe5f0;--bg-input:#fff;--text-primary:#202638;--text-secondary:#58627a;--text-muted:#8791a7;--border-hairline:#d8deea;--accent-terracotta:#667eea;--accent-hover:#5268d5;--user-bubble:#e7eaff}
-[data-theme="dark"]{--bg-canvas:#171a24;--bg-surface:#1e2330;--bg-elevated:#292f40;--bg-input:#202635;--text-primary:#eef1fa;--text-secondary:#b4bdd1;--text-muted:#8490a9;--border-hairline:#30394c;--accent-terracotta:#9aabff;--accent-hover:#b2beff;--user-bubble:#2b3045}
-body{letter-spacing:-.012em}.sidebar{box-shadow:10px 0 34px rgba(28,39,70,.07)}.brand-title{font-family:var(--font-sans);font-size:1.12rem;font-weight:750;letter-spacing:-.055em}.brand-title>span:first-child{color:var(--text-primary);background:none;-webkit-text-fill-color:currentColor}
-.badge-foss{background:color-mix(in srgb,var(--accent-terracotta) 14%,transparent);color:var(--accent-terracotta);border:1px solid color-mix(in srgb,var(--accent-terracotta) 32%,transparent);border-radius:999px;padding:3px 7px;font-size:.58rem}
-.new-chat-btn{justify-content:center;border-radius:13px;font-weight:700;box-shadow:0 7px 20px color-mix(in srgb,var(--accent-terracotta) 16%,transparent)}
-.nav-tab{border-radius:10px}.search-box{border-radius:11px;outline:none}.search-box:focus,.field-group input:focus,.field-group textarea:focus{border-color:var(--accent-terracotta);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent-terracotta) 15%,transparent)}
-.thread-list{gap:5px;padding:7px 10px}.thread-item{min-height:46px;border:1px solid transparent;border-radius:12px;padding:10px 11px;transition:background .16s,border-color .16s}.thread-item:hover{background:var(--bg-elevated)}.thread-item.active{background:color-mix(in srgb,var(--accent-terracotta) 12%,var(--bg-surface));border-color:color-mix(in srgb,var(--accent-terracotta) 24%,var(--border-hairline));box-shadow:none}.thread-title{max-width:170px;font-weight:550}
-.star-thread-btn,.delete-thread-btn{min-width:27px;min-height:27px;border-radius:8px}.star-thread-btn:hover{color:var(--accent-terracotta);background:var(--bg-elevated)}
-.footer-btn{border-radius:11px;transition:border-color .18s,background .18s}.footer-btn:hover{border-color:var(--accent-terracotta);background:var(--bg-elevated)}
-.topbar{height:62px;padding:0 20px}.icon-btn{border-radius:11px}.model-selector{border-radius:12px;padding:9px 13px}.chat-scroll{padding:clamp(22px,4vw,42px) 20px 36px}.chat-container{max-width:790px;gap:28px}
-.hero-empty{margin:8vh auto 28px}.hero-spark{display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:17px;background:color-mix(in srgb,var(--accent-terracotta) 13%,var(--bg-surface));color:var(--accent-terracotta)}.hero-greeting{font-family:var(--font-sans);font-weight:750;letter-spacing:-.055em;font-size:clamp(2rem,5vw,3rem)}.hero-sub{max-width:440px;margin-left:auto;margin-right:auto;line-height:1.65}
-.starter-card{border-radius:16px;padding:17px;min-height:94px;transition:transform .18s,border-color .18s,background .18s}.starter-card:hover{transform:translateY(-2px);background:var(--bg-elevated);border-color:var(--accent-terracotta)}
-.msg-row{gap:8px}.msg-user{border-radius:19px 19px 5px 19px;padding:13px 17px}.msg-assistant{font-family:var(--font-sans);font-size:1rem;line-height:1.75}
-.msg-model{margin-left:4px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 .72rem var(--font-sans);color:var(--text-secondary)}
-.msg-actions{display:flex;gap:6px;align-items:center;opacity:.78}.msg-action-btn{border:1px solid var(--border-hairline);background:var(--bg-surface);color:var(--text-secondary);border-radius:8px;padding:5px 9px;font:500 .72rem var(--font-sans);cursor:pointer}.msg-action-btn:hover{color:var(--text-primary);border-color:var(--accent-terracotta);background:var(--bg-elevated)}
-.msg-retry-btn{color:var(--accent-terracotta);border-color:color-mix(in srgb,var(--accent-terracotta) 42%,var(--border-hairline))}.msg-retry-btn:disabled{opacity:.45;cursor:not-allowed}
-.msg-assistant pre{position:relative;background:#171d2b;color:#e6eaf5;border:1px solid #343e55;border-radius:14px;padding:42px 16px 16px;margin:15px 0;overflow:auto;line-height:1.65;tab-size:2}.msg-assistant pre code{color:inherit;font:.83rem/1.65 var(--font-mono);white-space:pre}.code-toolbar{position:absolute;left:0;right:0;top:0;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;background:rgba(255,255,255,.055);border-bottom:1px solid rgba(255,255,255,.1);color:#aeb9d3;font:.68rem var(--font-mono)}.code-copy-btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#e6eaf5;border-radius:6px;padding:3px 8px;font:.68rem var(--font-sans);cursor:pointer}.msg-assistant code:not(pre code){font:.84em var(--font-mono);background:var(--bg-elevated);border:1px solid var(--border-hairline);padding:2px 5px;border-radius:6px}
-.composer-wrap{padding:14px 20px max(18px,env(safe-area-inset-bottom));border-top:0}.composer-box{border-radius:19px;padding:13px 15px 11px;border-color:var(--border-hairline);box-shadow:0 10px 32px rgba(25,35,65,.09)}.composer-box:focus-within{border-color:var(--accent-terracotta);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent-terracotta) 13%,transparent),0 12px 34px rgba(25,35,65,.12)}
-.send-btn{border-radius:11px;min-height:38px;padding:9px 17px;color:#fff;background:#667eea;font-weight:700;box-shadow:0 4px 14px rgba(102,126,234,.2)}[data-theme="dark"] .send-btn{color:#171a24;background:#a7b4ff}.send-btn:hover{background:var(--accent-hover)}
-.artifact-pane{box-shadow:-16px 0 40px rgba(0,0,0,.12)}.modal-card{border-radius:22px;box-shadow:0 24px 80px rgba(0,0,0,.24)}::selection{background:color-mix(in srgb,var(--accent-terracotta) 28%,transparent)}*{scrollbar-width:thin;scrollbar-color:var(--border-hairline) transparent}
-@media(max-width:860px){.sidebar{box-shadow:18px 0 55px rgba(0,0,0,.3)}.topbar{height:58px;padding:0 11px}.chat-scroll{padding:18px 14px 24px}.chat-container{gap:24px}.hero-empty{margin:6vh auto 20px}.hero-greeting{font-size:2.15rem}.starter-grid{grid-template-columns:1fr 1fr;gap:9px}.starter-card{padding:13px;min-height:88px}.composer-wrap{padding:10px 11px max(12px,env(safe-area-inset-bottom))}.composer-box{border-radius:17px;padding:11px 12px 9px}.msg-actions{opacity:1}}
-@media(max-width:380px){.starter-grid{grid-template-columns:1fr}.model-selector{max-width:58vw;font-size:.76rem}}
-
-.msg-assistant h1,.msg-assistant h2,.msg-assistant h3,.msg-assistant h4,.msg-assistant h5,.msg-assistant h6{margin:1.15em 0 .5em;line-height:1.3;letter-spacing:-.025em;color:var(--text-primary)}
-.msg-assistant h1{font-size:1.65rem}.msg-assistant h2{font-size:1.4rem}.msg-assistant h3{font-size:1.18rem}
-.msg-assistant p{margin:.55em 0}.msg-assistant blockquote{margin:14px 0;padding:10px 15px;border-left:3px solid var(--accent-terracotta);background:var(--bg-surface);border-radius:0 10px 10px 0;color:var(--text-secondary)}
-.msg-assistant ul,.msg-assistant ol{padding-left:1.5rem;margin:.7em 0}.msg-assistant li{padding-left:.2rem;margin:.3em 0}.msg-assistant a{color:var(--accent-terracotta);text-decoration:underline;text-underline-offset:3px}.msg-assistant hr{border:0;border-top:1px solid var(--border-hairline);margin:18px 0}
-
-
-.attachment-row{display:flex;align-items:center;margin:0 0 8px}.attach-btn{padding:7px 11px;border-radius:9px;font-size:.78rem}.attachment-preview{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 9px}.attachment-chip{display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:6px 9px;border:1px solid var(--border-hairline);background:var(--bg-surface);border-radius:9px;color:var(--text-secondary);font-size:.75rem}.attachment-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}.attachment-chip button{border:0;background:transparent;color:var(--text-secondary);font-size:1rem;padding:0 2px}.skill-list{display:grid;gap:7px;margin-top:10px}.skill-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--bg-surface);border:1px solid var(--border-hairline);border-radius:10px}.skill-toggle{display:flex;align-items:center;gap:8px;font-size:.8rem;min-width:0}.skill-toggle span{overflow-wrap:anywhere}.skill-row .footer-btn{padding:5px 8px;font-size:.72rem}
- 
-
-/* Professional interface pass: restrained colour, consistent type, quiet surfaces */
-:root{
-  --bg-canvas:#f7f8fa;
-  --bg-surface:#ffffff;
-  --bg-elevated:#eef1f5;
-  --bg-input:#ffffff;
-  --text-primary:#20242c;
-  --text-secondary:#596273;
-  --text-muted:#7c8492;
-  --border-hairline:#e1e5eb;
-  --accent-terracotta:#4567a8;
-  --accent-hover:#36558f;
-  --user-bubble:#edf1f7;
-  --font-serif:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
-  --font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
-  --radius-sm:6px;--radius-md:9px;--radius-lg:12px;--radius-pill:999px;
-}
-[data-theme="dark"]{
-  --bg-canvas:#14171c;--bg-surface:#1b2027;--bg-elevated:#252c35;
-  --bg-input:#1b2027;--text-primary:#e9edf2;--text-secondary:#b0bac7;
-  --text-muted:#84909f;--border-hairline:#303944;--accent-terracotta:#91a9d4;
-  --accent-hover:#b0c2e2;--user-bubble:#242d39;
-}
-html,body{font-family:var(--font-sans);letter-spacing:normal}
-*{scroll-behavior:auto}
-.brand-title{font-size:1.02rem;font-weight:650;letter-spacing:-.025em}
-.brand-title>span:first-child{background:none!important;-webkit-text-fill-color:currentColor!important;color:var(--text-primary)!important}
-.badge-foss{border-radius:5px;padding:2px 6px;background:var(--bg-elevated);border:1px solid var(--border-hairline);color:var(--text-secondary);font-size:.62rem}
-.new-chat-btn{border-radius:8px;box-shadow:none;font-weight:600}
-.nav-tab,.search-box,.model-selector,.icon-btn,.footer-btn,.send-btn{border-radius:8px;box-shadow:none}
-.thread-list{gap:2px;padding:6px 9px}
-.thread-item{min-height:42px;border-radius:7px;padding:9px 10px;transition:background .12s}
-.thread-item.active{background:var(--bg-elevated);border-color:transparent;box-shadow:none}
-.thread-item:hover,.starter-card:hover{transform:none;box-shadow:none}
-.topbar{height:58px;padding:0 18px;border-bottom:1px solid var(--border-hairline)}
-.chat-scroll{padding:28px 20px 34px}
-.chat-container{max-width:760px;gap:24px}
-.hero-empty{margin:7vh auto 24px}
-.hero-spark{width:38px;height:38px;border-radius:9px;background:var(--bg-elevated);color:var(--accent-terracotta)}
-.hero-greeting{font-family:var(--font-sans);font-size:clamp(1.8rem,4vw,2.45rem);font-weight:650;letter-spacing:-.045em;line-height:1.15}
-.hero-sub{line-height:1.55;color:var(--text-secondary)}
-.starter-card{border-radius:10px;min-height:82px;padding:14px;border:1px solid var(--border-hairline);background:var(--bg-surface);transition:border-color .12s}
-.starter-card:hover{background:var(--bg-surface);border-color:var(--text-muted)}
-.msg-user{border-radius:14px 14px 4px 14px;background:var(--user-bubble);padding:11px 14px}
-.msg-assistant{font-size:.96rem;line-height:1.7}
-.msg-actions{opacity:1}
-.msg-action-btn{border-radius:6px;background:transparent;box-shadow:none}
-.composer-wrap{padding:12px 20px max(16px,env(safe-area-inset-bottom))}
-.composer-box{border-radius:12px;padding:12px 14px 10px;box-shadow:0 2px 8px rgba(20,30,45,.045);border:1px solid var(--border-hairline)}
-.composer-box:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent-terracotta) 18%,transparent);border-color:var(--accent-terracotta)}
-.send-btn{background:var(--accent-terracotta);color:#fff;min-height:36px;padding:8px 14px;font-weight:600}
-[data-theme="dark"] .send-btn{background:var(--accent-terracotta);color:#14171c}
-.send-btn:hover{background:var(--accent-hover)}
-.artifact-pane{box-shadow:none;border-left:1px solid var(--border-hairline)}
-.modal-card{border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.16)}
-.msg-assistant pre{border-radius:9px;box-shadow:none}
-.code-toolbar{font-family:var(--font-mono)}
-.footer-btn:hover,.msg-action-btn:hover{box-shadow:none;transform:none}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
-@media(max-width:600px){.topbar{height:54px;padding:0 12px}.chat-scroll{padding:20px 14px 28px}.composer-wrap{padding:9px 12px max(12px,env(safe-area-inset-bottom))}.hero-empty{margin:6vh auto 18px}.chat-container{gap:20px}}
-
-
-/* Mobile reference layout: native-feeling black chat surface */
-.mobile-nav-left,.mobile-nav-right{display:flex;align-items:center;gap:10px}.mobile-nav-right{margin-left:auto}
-.mobile-menu-btn,.mobile-history-btn{width:40px;height:40px;min-width:40px;min-height:40px;border:0;border-radius:50%;background:#242424;color:#fff}
-.mobile-menu-btn svg, .mobile-history-btn svg, .get-plus-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.get-plus-btn{height:40px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;background:#202735;color:#c5d8ff;font:600 14px var(--font-sans)}.get-plus-btn svg{width:18px;height:18px;color:#78aaff;fill:currentColor;stroke:none}
-.mobile-nav-left{display:flex}.mobile-nav-right{display:flex}
-.home-indicator{display:none}
-@media(max-width:860px){
- html,body,.app-shell,.main-view{background:#000!important;color:#f5f5f5;height:100dvh;min-height:100dvh}
- .app-shell{background:#000!important}.main-view{position:relative;min-width:0}
- .topbar{height:58px;min-height:58px;padding:0 15px;background:#000!important;border:0;gap:12px}
- .model-selector,.desktop-artifact-btn{display:none!important}
- .mobile-menu-btn,.mobile-history-btn{background:#242424;color:#fff;border:0}
- .chat-scroll{background:#000!important;padding:0 14px 18px;}
- .chat-container{gap:24px}.hero-empty{display:none!important}
- .composer-wrap{position:relative;flex-shrink:0;padding:0 16px max(12px,env(safe-area-inset-bottom));background:#000!important;border:0}
- .composer-box{width:100%;max-width:620px;min-height:54px;margin:0 auto;background:#1e1e1e!important;border:0!important;border-radius:999px!important;box-shadow:none!important;padding:6px 8px 6px 12px;display:flex;flex-direction:row;align-items:center;gap:8px}
- .composer-textarea{flex:1;min-width:0;min-height:38px;max-height:100px;padding:9px 2px;background:transparent;color:#fff;font:400 15px/1.35 Roboto,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0}
- .composer-textarea::placeholder{color:#a6a6a6;opacity:1}
- .attachment-row{order:-1;display:flex;align-items:center;margin:0;flex:0 0 auto}
- .attach-btn{width:34px;height:38px;min-width:34px;padding:0;border:0;background:transparent!important;color:#fff!important;font:300 27px/1 Arial,sans-serif;display:flex;align-items:center;justify-content:center}
- .attachment-preview{position:absolute;bottom:62px;left:16px;right:16px;margin:0}
- .composer-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto}
- .composer-status{display:none!important}
- 
- 
- 
- .home-indicator{display:none!important}
- .msg-user{max-width:90%}.msg-assistant{color:#f1f1f1}
-}
-@media(max-width:380px){.topbar{padding:0 12px}.get-plus-btn{padding:0 11px}.composer-wrap{padding-left:12px;padding-right:12px}}
-
-/* Mobile drawer recreation */
-.sidebar{background:#0a0a0a;color:#f7f7f7;border-right:1px solid #252525}
-.drawer-header{height:70px;flex:0 0 70px;padding:0 17px 0 20px;display:flex;align-items:center;justify-content:space-between;border:0}
-.drawer-header .brand-title{font:750 25px/1 -apple-system,BlinkMacSystemFont,"SF Pro Display",Roboto,sans-serif;letter-spacing:-1.1px;color:#fff}
-.drawer-search-btn,.drawer-close-btn{width:40px;height:40px;border:0;border-radius:50%;background:#202020;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
-.drawer-search-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
-.drawer-close-btn{display:none;font-size:25px}
-.drawer-search-input{display:none;margin:0 16px 10px;width:calc(100% - 32px);background:#191919;border:1px solid #303030;color:#fff}
-.drawer-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 12px;scrollbar-width:none}
-.drawer-scroll::-webkit-scrollbar{display:none}
-.drawer-tools{display:flex;flex-direction:column;gap:2px;padding:2px 0 14px}
-.drawer-nav-item,.pinned-item{height:46px;width:100%;display:flex;align-items:center;gap:16px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:#f5f5f5;text-align:left;font:500 15px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif;cursor:pointer}
-.drawer-nav-item svg,.pinned-item svg{width:21px;height:21px;flex:0 0 21px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.drawer-nav-item:active,.pinned-item:active{background:#202020}
-.drawer-section{padding:7px 0 10px}
-.drawer-section-label{padding:0 13px 7px;color:#858585;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif;letter-spacing:.02em}
-.pinned-list{display:flex;flex-direction:column;gap:0}
-.pinned-item{height:39px;gap:14px;font-size:14px;font-weight:450;padding-left:13px}
-.pinned-item svg{width:19px;height:19px;flex-basis:19px}
-.pinned-item span,.drawer-nav-item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chats-section{padding-top:7px}
-.chats-section .thread-list{padding:0 2px;gap:1px;overflow:visible}
-.chats-section .thread-item{height:38px;min-height:38px;padding:0 11px;border:0;border-radius:9px;color:#a7a7a7;font-size:14px}
-.chats-section .thread-item.active{background:#1c1c1c;color:#fff;box-shadow:none}
-.chats-section .thread-title{max-width:205px}
-.chats-section .star-thread-btn,.chats-section .delete-thread-btn{display:none}
-.drawer-bottom-bar{height:76px;flex:0 0 76px;display:flex;align-items:center;justify-content:space-between;padding:0 17px  max(0px,env(safe-area-inset-bottom));border-top:1px solid #242424;background:#0a0a0a}
-.drawer-chat-btn{height:43px;min-width:106px;padding:0 17px;display:flex;align-items:center;justify-content:center;gap:9px;border:0;border-radius:999px;background:#ed684b;color:#fff;font:650 14px -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif}
-.drawer-chat-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.drawer-avatar-btn{width:42px;height:42px;border:0;border-radius:50%;background:#242424;color:#fff;font:650 14px -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif}
-.drawer-footer-actions{display:flex;align-items:center;gap:10px}.drawer-theme-btn{width:42px;height:42px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #383838;border-radius:50%;background:#242424;color:#f5f5f5;cursor:pointer}.drawer-theme-btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.drawer-theme-btn:active{transform:scale(.96)}
-.drawer-backdrop{display:none}
-@media(max-width:860px){
- .sidebar{position:fixed;z-index:120;left:0;top:0;bottom:0;width:85vw;max-width:360px;height:100dvh;transform:translateX(-105%);background:#0a0a0a;border:0;border-right:1px solid #252525;box-shadow:none;transition:transform .23s ease}
- .sidebar.open{transform:translateX(0)}
- .drawer-backdrop{display:block;position:fixed;z-index:110;inset:0;background:rgba(0,0,0,.57);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;visibility:hidden;transition:opacity .23s ease,visibility .23s ease}
- .drawer-backdrop.open{opacity:1;visibility:visible}
- .drawer-header{height:72px;flex-basis:72px}
- .drawer-close-btn{display:none}
- .drawer-search-btn{margin-left:auto}
- .sidebar .brand-title{font-size:25px}
- .drawer-scroll{padding-left:10px;padding-right:10px}
- .drawer-bottom-bar{padding-bottom:max(0px,env(safe-area-inset-bottom))}
-}
-@media(min-width:861px){
- .sidebar{width:290px}
- .drawer-header{height:68px;flex-basis:68px}
- .drawer-close-btn{display:none}
- .drawer-backdrop{display:none!important}
-}
-
-
-.working-chat-name{min-width:0;max-width:min(38vw,280px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b8c0ce;font:500 13px/1.2 var(--font-sans)}.chat-new-top-btn,.chat-menu-top-btn{width:38px;min-width:38px;height:38px;min-height:38px;border:0;border-radius:50%;background:#242424;color:#fff;font-size:24px}.chat-menu-top-btn{font-size:25px}.chat-options-menu{position:fixed;z-index:150;right:12px;top:62px;width:min(290px,calc(100vw - 24px));max-height:75dvh;overflow:auto;padding:7px;background:#171717;border:1px solid #333;border-radius:14px;box-shadow:0 16px 50px #0009}.chat-options-menu[hidden]{display:none}.chat-options-menu button{width:100%;min-height:43px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:#f4f4f4;text-align:left;font:450 14px var(--font-sans)}.chat-options-menu button:active{background:#303030}.chat-options-menu button.danger{color:#ff8178}.pinned-section-dynamic{padding:8px 0 6px}.pinned-chat-item{width:100%;height:38px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:#ddd;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:14px var(--font-sans)}.pinned-chat-item.active{background:#252525;color:#fff}@media(max-width:860px){.working-chat-name{max-width:16vw}.chat-options-menu{top:62px}.mobile-nav-right{gap:3px}.chat-new-top-btn,.chat-menu-top-btn{width:34px;min-width:34px;height:34px;min-height:34px}}
-
-.chat-options-menu{position:fixed;z-index:9999;top:64px;right:12px;width:min(290px,calc(100vw - 24px));max-height:min(75dvh,560px);overflow-y:auto;padding:7px;background:#191919;border:1px solid #363636;border-radius:14px;box-shadow:0 18px 55px #000b;overscroll-behavior:contain}
-.chat-options-menu[hidden]{display:none!important}
-.chat-options-menu button{display:flex;align-items:center;width:100%;min-height:44px;padding:0 13px;border:0;border-radius:9px;background:transparent;color:#f5f5f5;text-align:left;font:450 14px var(--font-sans);cursor:pointer}
-.chat-options-menu button:active,.chat-options-menu button:focus-visible{background:#303030;outline:none}
-.chat-options-menu button.danger{color:#ff8178}
-.chat-container.chat-entering{animation:chatEnter .34s cubic-bezier(.2,.75,.25,1) both}
-@keyframes chatEnter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-@media(prefers-reduced-motion:reduce){.chat-container.chat-entering{animation:none}}
-
-
-/* ULTRON One premium minimal redesign */
-:root{--font-sans:"Plus Jakarta Sans",-apple-system,sans-serif}
-html,body,.app-shell,.main-view{background:var(--bg-canvas)!important;color:var(--text-primary)}
-body{letter-spacing:0}
-.sidebar{background:var(--bg-canvas);border-right:1px solid var(--border-hairline)}
-.topbar{height:64px;min-height:64px;padding:0 20px;border:0;background:transparent;display:flex;align-items:center;justify-content:space-between}
-.topbar-left,.topbar-right{display:flex;align-items:center;gap:12px}
-.mobile-menu-btn{display:inline-flex!important;width:40px;height:40px;min-width:40px;min-height:40px;border-radius:50%;background:#202023;color:#f7f7f8;border:1px solid rgba(255,255,255,.06)}
-[data-theme="light"] .mobile-menu-btn{background:#ededf0;color:#222}
-.model-selector{display:block!important;appearance:none;-webkit-appearance:none;width:auto;max-width:190px;padding:9px 28px 9px 2px;border:0;background:transparent;color:var(--text-primary);font:600 14px var(--font-sans);letter-spacing:-.02em;cursor:pointer;outline:none}
-.model-selector option{background:#171719;color:#fff}
-.topbar-left{position:relative}.topbar-left:after{content:"";position:absolute;right:2px;top:50%;width:7px;height:7px;border-right:1.5px solid var(--text-muted);border-bottom:1.5px solid var(--text-muted);transform:translateY(-70%) rotate(45deg);pointer-events:none}
-.topbar-right{gap:10px}
-.top-new-chat-btn{width:40px;height:40px;min-width:40px;min-height:40px;border:0;border-radius:50%;background:transparent;color:var(--text-primary)}
-.top-new-chat-btn svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
-.top-profile-btn{width:36px;height:36px;border:1px solid rgba(255,255,255,.12);border-radius:50%;background:linear-gradient(145deg,#34313e,#17171b);color:#fff;font:600 13px var(--font-sans);cursor:pointer}
-[data-theme="light"] .top-profile-btn{background:linear-gradient(145deg,#e3e0ed,#c9c6d5);color:#222}
-.legacy-hidden{display:none!important}
-.chat-scroll{padding:0 20px 18px;background:transparent}
-.chat-container{width:100%;height:100%;max-width:760px;min-height:100%;margin:0 auto;display:flex;flex-direction:column;justify-content:center;gap:0}
-.hero-empty{width:100%;margin:0 auto;min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px 0 12px}
-.hero-mark{width:58px;height:58px;margin:0 auto 26px;display:grid;place-items:center;color:#fff;filter:drop-shadow(0 0 8px rgba(255,255,255,.25)) drop-shadow(0 0 22px rgba(255,255,255,.12))}
-.hero-mark svg{width:54px;height:54px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.hero-greeting{font:400 clamp(2.35rem,8vw,3.15rem)/1.12 var(--font-serif);letter-spacing:-.045em;color:var(--text-primary);margin:0 0 15px}
-.quick-actions{width:min(100%,360px);display:flex;flex-direction:column;gap:5px;margin-top:clamp(54px,10vh,92px);text-align:left}
-.quick-action{width:100%;min-height:44px;display:flex;align-items:center;gap:13px;padding:7px 4px;border:0;background:transparent;color:var(--text-primary);font:500 13px var(--font-sans);text-align:left;cursor:pointer;transition:opacity .16s}
-.quick-action:active{opacity:.55}.quick-action svg{width:18px;height:18px;flex:0 0 18px;fill:none;stroke:var(--text-secondary);stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
-.mode-toggle{width:max-content;display:flex;align-items:center;gap:3px;margin:0 auto 12px;padding:3px;border:1px solid rgba(255,255,255,.07);border-radius:999px;background:#101012}
-.mode-toggle-btn{min-width:54px;padding:6px 13px;border:0;border-radius:999px;background:transparent;color:#85858d;font:500 11px var(--font-sans);cursor:pointer}
-.mode-toggle-btn.active{background:#29292d;color:#fff}
-.composer-wrap{flex:0 0 auto;padding:0 20px max(18px,env(safe-area-inset-bottom));background:transparent;border:0}
-.composer-box{position:relative;width:100%;max-width:760px;min-height:62px;margin:0 auto;padding:7px 8px 7px 10px;display:flex;flex-direction:row;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.08);border-radius:999px;background:var(--bg-input);box-shadow:0 8px 32px rgba(0,0,0,.2)}
-.composer-box:focus-within{border-color:rgba(255,255,255,.18);box-shadow:0 0 0 2px rgba(255,255,255,.025),0 8px 32px rgba(0,0,0,.2)}
-.composer-textarea{flex:1;width:auto;min-width:0;min-height:42px;max-height:120px;padding:12px 2px;background:transparent;color:var(--text-primary);font:400 14px/1.35 var(--font-sans);resize:none}
-.composer-textarea::placeholder{color:#8b8b93;opacity:1}
-.attachment-row{order:-1;flex:0 0 auto;margin:0}.attach-btn{width:36px;height:36px;min-width:36px;padding:0;border:0!important;border-radius:50%;background:#29292d!important;color:#f5f5f7!important;font:300 23px/1 Arial,sans-serif}
-[data-theme="light"] .attach-btn{background:#ededf0!important;color:#333!important}
-.attachment-preview{position:absolute;left:16px;right:16px;bottom:calc(100% + 9px);margin:0}
-.composer-actions{display:flex;flex:0 0 auto;align-items:center;gap:8px}
-
-
-
-
-.composer-status{display:none!important}.slash-command-menu{bottom:calc(100% + 10px)}
-.msg-user{background:var(--user-bubble);color:var(--text-primary)}.msg-assistant{color:var(--text-primary)}
-@media(max-width:860px){.topbar{height:58px;min-height:58px;padding:0 14px}.topbar-left,.topbar-right{gap:8px}.model-selector{font-size:13px;max-width:145px}.chat-scroll{padding:0 18px 14px}.chat-container{max-width:520px}.hero-empty{padding:14px 0 8px}.hero-mark{margin-bottom:22px}.hero-greeting{font-size:clamp(2.15rem,9vw,2.7rem)}.quick-actions{margin-top:clamp(46px,9vh,78px);width:min(100%,330px)}.composer-wrap{padding:0 14px max(12px,env(safe-area-inset-bottom))}.composer-box{min-height:58px;padding:6px 7px 6px 9px;gap:6px}.composer-textarea{font-size:14px}.attach-btn{width:34px;height:34px;min-width:34px}.mode-toggle{margin-bottom:10px}}
-@media(max-height:700px) and (max-width:860px){.hero-mark{width:44px;height:44px;margin-bottom:12px}.hero-mark svg{width:44px;height:44px}.hero-greeting{font-size:2rem;margin-bottom:10px}.quick-actions{margin-top:24px}}
-@media(max-width:370px){.topbar{padding:0 10px}.topbar-left{gap:6px}.model-selector{max-width:125px}.topbar-right{gap:4px}.composer-wrap{padding-left:10px;padding-right:10px}.composer-box{gap:4px}}
-
-
-/* Keep the hero in the scroll region; composer stays in normal layout flow. */
-.main-view{display:flex!important;flex-direction:column!important;min-height:0}
-.chat-scroll{position:relative!important;flex:1 1 auto!important;min-height:0!important;height:auto!important;overflow-y:auto!important}
-.chat-container{height:100%!important;min-height:100%!important}
-.hero-empty{min-height:100%!important;height:auto!important}
-.composer-wrap{position:relative!important;inset:auto!important;z-index:20!important;pointer-events:auto!important;flex:0 0 auto!important;width:100%!important;transform:none!important}
-
-
-.generated-image-panel{margin-top:14px;max-width:min(100%,720px)}
-.generated-image{display:block;width:100%;height:auto;max-height:760px;object-fit:contain;border-radius:12px;border:1px solid var(--border,#303036);background:#111}
-.generated-image-actions{display:flex;gap:8px;margin-top:9px}
-.generated-image-actions button{border:1px solid var(--border,#34343a);border-radius:8px;padding:7px 12px;background:var(--surface-2,#202024);color:var(--text,#f2f2f3);font:inherit;font-size:13px;cursor:pointer}
-.generated-image-actions button:disabled{opacity:.5;cursor:not-allowed}
-
-</style>
-<link rel="stylesheet" href="./styles.css?v=morphos-scene-4">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./skill-engine.css?v=skill-engine-3">
-<style id="ultron-one-final">
-.main-view{display:flex!important;flex-direction:column!important;height:100dvh!important;min-height:0!important;position:relative!important}
-.topbar{height:64px!important;min-height:64px!important;padding:0 20px!important;border:0!important;display:flex!important;align-items:center!important;justify-content:space-between!important;background:var(--bg-canvas)!important}
-.topbar-left,.topbar-right{display:flex!important;align-items:center!important;gap:10px!important}
-#modelSelect.model-selector{display:block!important;appearance:none!important;-webkit-appearance:none!important;max-width:190px!important;padding:9px 24px 9px 2px!important;border:0!important;background:transparent!important;color:var(--text-primary)!important;font:600 14px var(--font-sans)!important}
-.topbar-left{position:relative!important}.topbar-left:after{content:""!important;position:absolute!important;right:2px!important;top:50%!important;width:7px!important;height:7px!important;border-right:1.5px solid var(--text-muted)!important;border-bottom:1.5px solid var(--text-muted)!important;transform:translateY(-70%) rotate(45deg)!important;pointer-events:none!important}
-.top-new-chat-btn{display:inline-flex!important;width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important;border:0!important;border-radius:50%!important;background:transparent!important;color:var(--text-primary)!important}
-.top-profile-btn{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:36px!important;height:36px!important;border:1px solid rgba(255,255,255,.12)!important;border-radius:50%!important;background:linear-gradient(145deg,#34313e,#17171b)!important;color:#fff!important;font:600 13px var(--font-sans)!important}
-.legacy-hidden{display:none!important}
-.chat-scroll{position:relative!important;flex:1 1 auto!important;min-height:0!important;height:auto!important;overflow-y:auto!important;padding:0 18px 14px!important}
-.chat-container{width:100%!important;max-width:760px!important;height:auto!important;min-height:100%!important;margin:0 auto!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:0!important}
-.hero-empty{display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:center!important;width:100%!important;max-width:none!important;min-height:100%!important;height:auto!important;margin:0 auto!important;padding:14px 0 8px!important;text-align:center!important}
-.hero-mark{width:58px!important;height:58px!important;margin:0 auto 22px!important;display:grid!important;place-items:center!important;color:#fff!important;filter:drop-shadow(0 0 8px rgba(255,255,255,.25)) drop-shadow(0 0 22px rgba(255,255,255,.12))!important}
-.hero-mark svg{width:54px!important;height:54px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.65!important}
-.hero-greeting{font:400 clamp(2.15rem,9vw,2.7rem)/1.12 var(--font-serif)!important;letter-spacing:-.045em!important;color:var(--text-primary)!important;margin:0 0 15px!important}
-.quick-actions{width:min(100%,330px)!important;display:flex!important;flex-direction:column!important;gap:5px!important;margin-top:clamp(46px,9vh,78px)!important;text-align:left!important}
-.quick-action{width:100%!important;min-height:44px!important;display:flex!important;align-items:center!important;gap:13px!important;padding:7px 4px!important;border:0!important;background:transparent!important;color:var(--text-primary)!important;font:500 13px var(--font-sans)!important;text-align:left!important}
-.quick-action svg{width:18px!important;height:18px!important;flex:0 0 18px!important;fill:none!important;stroke:var(--text-secondary)!important;stroke-width:1.55!important}
-.mode-toggle{width:max-content!important;display:flex!important;align-items:center!important;gap:3px!important;margin:0 auto 10px!important;padding:3px!important;border:1px solid rgba(255,255,255,.07)!important;border-radius:999px!important;background:#101012!important}
-.mode-toggle-btn{min-width:54px!important;padding:6px 13px!important;border:0!important;border-radius:999px!important;background:transparent!important;color:#85858d!important;font:500 11px var(--font-sans)!important}
-.mode-toggle-btn.active{background:#29292d!important;color:#fff!important}
-.composer-wrap{position:relative!important;inset:auto!important;z-index:20!important;pointer-events:auto!important;flex:0 0 auto!important;width:100%!important;transform:none!important;padding:0 14px max(12px,env(safe-area-inset-bottom))!important;background:transparent!important;border:0!important}
-.composer-box{position:relative!important;width:100%!important;max-width:760px!important;min-height:58px!important;margin:0 auto!important;padding:6px 7px 6px 9px!important;display:flex!important;flex-direction:row!important;align-items:center!important;gap:6px!important;border:1px solid rgba(255,255,255,.08)!important;border-radius:999px!important;background:var(--bg-input)!important;box-shadow:0 8px 32px rgba(0,0,0,.2)!important;pointer-events:auto!important;backdrop-filter:none!important}
-.composer-textarea{flex:1 1 auto!important;width:auto!important;min-width:0!important;min-height:42px!important;max-height:120px!important;padding:12px 2px!important;background:transparent!important;color:var(--text-primary)!important;font:400 14px/1.35 var(--font-sans)!important}
-.attachment-row{order:-1!important;flex:0 0 auto!important;margin:0!important}.attach-btn{width:34px!important;height:34px!important;min-width:34px!important;min-height:34px!important;padding:0!important;border:0!important;border-radius:50%!important;background:#29292d!important;color:#f5f5f7!important}
-.attachment-preview{position:absolute!important;left:16px!important;right:16px!important;bottom:calc(100% + 9px)!important;margin:0!important}
-.composer-actions{display:flex!important;flex:0 0 auto!important;align-items:center!important;gap:6px!important}
-
-
-#sendBtn.send-btn{display:inline-flex!important;align-items:center!important;justify-content:center!important;visibility:visible!important;opacity:1!important}.composer-status{display:none!important}
-@media(max-height:700px) and (max-width:860px){.hero-mark{width:44px!important;height:44px!important;margin-bottom:12px!important}.hero-mark svg{width:44px!important;height:44px!important}.hero-greeting{font-size:2rem!important;margin-bottom:10px!important}.quick-actions{margin-top:24px!important}}
-@media(max-width:370px){.topbar{padding:0 10px!important}#modelSelect.model-selector{max-width:125px!important}.composer-wrap{padding-left:10px!important;padding-right:10px!important}}
-
-/* ULTRON first-contact intro */
-.ultron-intro-card{max-width:560px;margin:22px auto 24px;padding:clamp(20px,4vw,30px);text-align:left;border:1px solid var(--border-hairline);border-radius:18px;background:linear-gradient(145deg,color-mix(in srgb,var(--accent-terracotta) 9%,var(--bg-surface)),var(--bg-surface));box-shadow:0 18px 50px rgba(0,0,0,.12)}
-.ultron-intro-kicker{display:block;font:600 .68rem var(--font-mono);letter-spacing:.16em;color:var(--accent-terracotta);margin-bottom:12px}
-.ultron-intro-card h2{font:750 clamp(1.6rem,4vw,2.15rem) var(--font-sans);letter-spacing:-.06em;margin:0 0 13px;color:var(--text-primary)}
-.ultron-intro-card p{font:400 .9rem/1.65 var(--font-sans);color:var(--text-secondary);margin:9px 0}
-.ultron-intro-card .ultron-intro-tagline{font:750 .82rem/1.5 var(--font-sans);letter-spacing:.08em;color:var(--accent-terracotta);margin:16px 0 10px}
-.ultron-intro-enter{margin-top:12px;padding:11px 17px;border:0;border-radius:10px;background:var(--accent-terracotta);color:#fff;font:700 .78rem var(--font-sans);letter-spacing:.06em;cursor:pointer}
-.ultron-intro-enter:hover{background:var(--accent-hover)}
-@media(max-width:520px){.ultron-intro-card{margin:18px auto;padding:20px;border-radius:14px}.ultron-intro-card p{font-size:.84rem}}
+<link rel="stylesheet" href="./styles.css?v=2026.12.25.1">
+<style>
+.google-signin-slot{width:min(100%,320px)}
+#sendBtn.send-btn{display:inline-flex!important;align-items:center!important;justify-content:center!important;visibility:visible!important;opacity:1!important}
+@media(max-width:860px){#sendBtn.send-btn{display:inline-flex!important}}
 </style>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/atom-one-dark.min.css" integrity="sha384-oaMLBGEzBOJx3UHwac0cVndtX5fxGQIfnAeFZ35RTgqPcYlbprH9o9PUV/F8Le07" crossorigin="anonymous" referrerpolicy="no-referrer">
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js" integrity="sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script id="google-identity-services" src="https://accounts.google.com/gsi/client" async defer onerror="window.__ultronGoogleScriptFailed=true"></script>
-<style>
-[data-theme="dark"] .drawer-header .brand-title,[data-theme="dark"] .drawer-header .brand-mark,[data-theme="dark"] .drawer-header .brand-wordmark{color:#fff!important}[data-theme="light"] .drawer-header .brand-title,[data-theme="light"] .drawer-header .brand-mark,[data-theme="light"] .drawer-header .brand-wordmark{color:#000!important}
-/* ULTRON brand system */
-.brand-title{display:flex;align-items:center;gap:10px;min-width:0;color:var(--text-primary)!important}
-.drawer-header .brand-title{font-family:"Oxanium",sans-serif!important;font-size:1.16rem!important;font-weight:700!important;letter-spacing:.15em!important;line-height:1!important;color:var(--text-primary)!important;text-transform:uppercase}
-.brand-mark{width:30px;height:26px;flex:0 0 30px;display:block;color:var(--text-primary)}
-.brand-wordmark{display:inline-block;color:var(--text-primary);font-family:"Oxanium",sans-serif;font-weight:700;letter-spacing:.15em}
-@media(max-width:860px){.sidebar{background:var(--bg-surface)!important;color:var(--text-primary)!important;border-right:1px solid var(--border-hairline)!important}.drawer-header{background:var(--bg-surface)}.drawer-header .brand-title{color:var(--text-primary)!important}.drawer-header .brand-mark,.drawer-header .brand-wordmark{color:var(--text-primary)!important}.drawer-search-btn,.drawer-close-btn{background:var(--bg-elevated);color:var(--text-primary)}.drawer-search-input{background:var(--bg-canvas);border-color:var(--border-hairline);color:var(--text-primary)}.drawer-nav-item,.pinned-item{color:var(--text-primary)}.drawer-section-label{color:var(--text-muted)}.chats-section .thread-item{color:var(--text-secondary)}.chats-section .thread-item.active{background:var(--bg-elevated);color:var(--text-primary)}.drawer-bottom-bar{background:var(--bg-surface);border-top-color:var(--border-hairline)}.drawer-avatar-btn,.drawer-theme-btn{background:var(--bg-elevated);border-color:var(--border-hairline);color:var(--text-primary)}}
-/* Google sign-in gate */
-.auth-gate{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:22px;background:rgba(0,0,0,.82);backdrop-filter:blur(16px)}
-.auth-card{width:min(100%,410px);padding:30px 25px;border:1px solid var(--border-hairline);border-radius:24px;background:var(--bg-surface);color:var(--text-primary);box-shadow:0 24px 90px rgba(0,0,0,.45);text-align:center}
-.auth-brand{display:flex;align-items:center;justify-content:center;gap:10px;font-family:"Oxanium",sans-serif;font-size:1.2rem;font-weight:800;letter-spacing:.16em;margin-bottom:28px}
-.auth-brand svg{width:32px;height:27px}
-.auth-card h1{font-size:1.55rem;line-height:1.2;margin:0 0 10px}
-.auth-card p{font-size:.9rem;line-height:1.55;color:var(--text-secondary);margin:0 0 22px}
-.google-signin-slot{display:flex;justify-content:center;align-items:center;width:min(100%,320px);min-height:44px;margin:0 auto 18px;overflow:visible}#googleSignInButton iframe{max-width:100%!important}
-.auth-privacy{font-size:.78rem!important;margin:0!important}
-.auth-privacy a{color:var(--accent-terracotta)}
-.auth-error{min-height:20px;color:#e07878!important;font-size:.8rem!important;margin:12px 0 0!important}
-.account-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--border-hairline);border-radius:12px;margin-bottom:14px;font-size:.82rem}
-.account-row button{border:0;background:transparent;color:var(--accent-terracotta);font-weight:650}
-</style>
-
-<style id="ultron-tokens">
-:root{
---bg-canvas:#F6F5F4;--bg-surface:#EFEEEC;--bg-elevated:#E4E3E0;--bg-input:#FFFFFF;
---text-primary:#1B1B1A;--text-secondary:#555452;--text-muted:#6F6E6B;
---border-hairline:rgba(27,27,26,.1);
---accent-terracotta:#7A1B3A;--accent-hover:#5F1430;--accent-ink:#7A1B3A;--on-accent:#FFFFFF;
---user-bubble:#E4E3E0;
---font-serif:var(--font-sans);
---radius-sm:8px;--radius-md:12px;--radius-lg:16px;
---ease:cubic-bezier(.2,0,0,1);
-}
-[data-theme="dark"]{
---bg-canvas:#121212;--bg-surface:#191919;--bg-elevated:#242424;--bg-input:#1C1C1C;
---text-primary:#ECECEA;--text-secondary:#A6A5A1;--text-muted:#85847F;
---border-hairline:rgba(236,236,234,.1);
---accent-terracotta:#9B2447;--accent-hover:#B52D55;--accent-ink:#E58AA3;--on-accent:#FFFFFF;
---user-bubble:#242424;
-}
-::selection{background:color-mix(in srgb,var(--accent-terracotta) 35%,transparent)}
-
-</style>
-
-<style id="ultron-requested-fixes">
-.settings-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px!important}
-.settings-heading h3{margin:0!important}
-.settings-close-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:0 0 36px;border:1px solid var(--border-hairline);border-radius:50%;background:var(--bg-elevated);color:var(--text-primary);font:400 22px/1 var(--font-sans);cursor:pointer}
-.settings-save-btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 20px;border:0;border-radius:999px;background:var(--accent-terracotta);color:#fff;font:600 13px var(--font-sans);cursor:pointer;box-shadow:0 5px 18px rgba(244,86,56,.18);transition:transform .16s,filter .16s}
-.settings-save-btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
-.settings-save-btn:active,.settings-close-btn:active{transform:scale(.97)}
-.hero-mark{color:#fff!important;filter:drop-shadow(0 0 3px rgba(255,255,255,.42)) drop-shadow(0 0 10px rgba(255,255,255,.24)) drop-shadow(0 0 22px rgba(255,255,255,.10))!important}
-.hero-mark svg{width:72px!important;height:44px!important;fill:currentColor!important;stroke:none!important;overflow:visible}
-.quick-actions{margin-top:clamp(42px,8vh,72px)!important}
-#sendBtn.send-btn{display:inline-flex!important;align-items:center;justify-content:center}
-#sendBtn.send-btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-
-@media(max-width:860px){#sendBtn.send-btn{display:inline-flex!important}.settings-save-btn{min-height:44px;padding:0 22px}}
-
-#settingsModal.modal-backdrop{overflow-y:auto!important;padding:18px 14px max(18px,env(safe-area-inset-bottom))!important;align-items:center!important}
-#settingsModal .modal-card{width:min(100%,560px)!important;max-height:calc(100dvh - 36px)!important;overflow-y:auto!important;overscroll-behavior:contain!important;position:relative!important;scrollbar-width:thin}
-#settingsModal .settings-heading{position:sticky!important;top:0!important;z-index:5!important;padding:8px 0 12px!important;margin:0 0 14px!important;background:var(--bg-surface)!important}
-#settingsModal .settings-footer{position:sticky!important;bottom:0!important;z-index:5!important;padding:12px 0 max(8px,env(safe-area-inset-bottom))!important;margin:14px 0 0!important;background:var(--bg-surface)!important;border-top:1px solid var(--border-hairline)!important}
-</style>
-<style>
-.web-search-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 11px;border:1px solid var(--border-hairline);border-radius:999px;background:var(--bg-elevated);color:var(--text-secondary);font:600 .76rem var(--font-sans);white-space:nowrap;cursor:pointer;transition:background .18s,border-color .18s,color .18s}
-.web-search-toggle.active{background:rgba(126,170,255,.14);border-color:rgba(126,170,255,.55);color:#8db6ff;box-shadow:0 0 14px rgba(100,150,255,.12)}
-[data-theme="light"] .web-search-toggle.active{background:rgba(50,105,210,.1);color:#245eb8;border-color:rgba(50,105,210,.4)}
-@media(max-width:370px){.web-search-toggle{padding:0 8px;font-size:.72rem}}
-</style>
-<style id="ultron-unslop">
-/* quiet chrome: flat surfaces, no glow, no colored shadow */
-body{background-image:none!important}
-.sidebar,[data-theme="dark"] .sidebar{background:var(--bg-surface)!important}
-
-/* one accent, used on the primary action */
-.new-chat-btn,.send-btn,#sendBtn.send-btn,.settings-save-btn{background:var(--accent-terracotta);color:var(--on-accent);box-shadow:none!important;filter:none}
-.new-chat-btn:hover,.send-btn:hover,.settings-save-btn:hover{background:var(--accent-hover);filter:none;transform:none}
-.settings-save-btn{min-height:40px;padding:0 20px;border-radius:12px;transition:background-color .15s var(--ease)}
-.settings-save-btn:active,.settings-close-btn:active{transform:scale(.98)}
-.msg-assistant a,.star-thread-btn:hover,.auth-privacy a,.account-row button,.slash-command-name{color:var(--accent-ink)}
-.thread-item.active{background:var(--bg-elevated);border-color:var(--border-hairline)}
-.starter-card:hover,.artifact-pill:hover,.footer-btn:hover{border-color:var(--text-muted)}
-
-/* focus */
-button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
-
-/* icons */
-svg.ui-icon{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-
-/* brand */
-.drawer-header .brand-title,.brand-wordmark{font-weight:600!important;letter-spacing:.08em!important}
-.auth-brand{font-weight:600;letter-spacing:.1em}
-.drawer-search-btn,.drawer-close-btn,.settings-close-btn{border-radius:12px;background:var(--bg-elevated);color:var(--text-primary);border:0}
-.settings-close-btn{border:1px solid var(--border-hairline)}
-
-/* labels in sentence case */
-.badge-foss,.slash-command-heading{text-transform:none!important;letter-spacing:0!important}
-.badge-foss{background:transparent;border:0;padding:0;color:var(--text-muted);font:400 .75rem var(--font-mono)}
-.slash-command-heading{font-size:.75rem}
-
-/* hero */
-.hero-mark{width:64px!important;height:40px!important;margin:0 auto 24px!important;color:var(--text-primary)!important;filter:none!important}
-.hero-mark svg{width:64px!important;height:40px!important}
-.hero-greeting{font:500 clamp(2rem,6vw,2.5rem)/1.2 var(--font-sans)!important;letter-spacing:-.02em!important;margin:0 0 12px!important}
-.quick-actions{width:min(100%,320px)!important;gap:4px!important;margin-top:48px!important}
-.quick-action{gap:12px!important;padding:8px 12px!important;border-radius:8px!important;transition:background-color .15s var(--ease)}
-.quick-action:hover{background:var(--bg-surface)!important}
-
-/* signature: engine status */
-.engine-readout{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;max-width:100%;color:var(--text-muted);font:400 .75rem/1.5 var(--font-mono)}
-.engine-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--text-muted)}
-.engine-readout[data-state="ready"] .engine-dot{background:#5B9A6E}
-.engine-chain:empty{display:none}
-
-/* composer */
-.mode-toggle{gap:4px!important;margin:0 auto 12px!important;padding:4px!important;border:1px solid var(--border-hairline)!important;border-radius:12px!important;background:var(--bg-surface)!important}
-.mode-toggle-btn{min-width:56px!important;padding:4px 12px!important;border-radius:8px!important;color:var(--text-muted)!important;font:500 12px var(--font-sans)!important}
-.mode-toggle-btn.active{background:var(--bg-elevated)!important;color:var(--text-primary)!important}
-.composer-box{min-height:56px!important;padding:8px!important;gap:8px!important;border:1px solid var(--border-hairline)!important;border-radius:20px!important;box-shadow:none!important}
-.composer-box:focus-within{border-color:var(--accent-terracotta)!important;box-shadow:none!important}
-.composer-textarea{min-height:40px!important;padding:8px 4px!important}
-.attach-btn, [data-theme="light"] .attach-btn{width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;border-radius:12px!important;background:transparent!important;color:var(--text-secondary)!important}
-.attach-btn:hover{background:var(--bg-elevated)!important;color:var(--text-primary)!important}
-
-#sendBtn.send-btn{width:36px;height:36px;border-radius:12px}
-.web-search-toggle{min-height:36px;padding:0 12px;gap:8px;border-radius:12px;font:500 .75rem var(--font-sans)}
-.web-search-toggle.active,[data-theme="light"] .web-search-toggle.active{background:var(--bg-elevated);border-color:var(--accent-terracotta);color:var(--accent-ink);box-shadow:none}
-
-/* topbar */
-.top-profile-btn{border:1px solid var(--border-hairline)!important;background:var(--bg-elevated)!important;color:var(--text-primary)!important;font:500 13px var(--font-sans)!important}
-.top-new-chat-btn{border-radius:12px!important}
-
-/* sign in: flat scrim, no glass */
-.auth-gate{background:rgba(0,0,0,.72);backdrop-filter:none}
-[data-theme="light"] .auth-gate{background:rgba(20,20,19,.45)}
-.auth-card{padding:32px 24px;border-radius:16px;box-shadow:none}
-.auth-brand{margin-bottom:24px}
-.auth-card h1{font-size:1.5rem;font-weight:500;line-height:1.2;letter-spacing:-.01em}
-
-
-/* sidebar and leftovers */
-.drawer-chat-btn{height:40px;min-width:104px;margin:8px 16px 16px;padding:0 16px;gap:8px;border-radius:12px;background:var(--accent-terracotta);color:var(--on-accent);font:500 14px var(--font-sans);transition:background-color .15s var(--ease)}
-.drawer-chat-btn:hover{background:var(--accent-hover)}
-.drawer-bottom-bar{background:var(--bg-surface);border-top:1px solid var(--border-hairline)}
-
-.engine-chain{flex-basis:100%;text-align:center}
-#sendBtn.send-btn{padding:0}
-#sendBtn.send-btn svg{flex:0 0 16px;width:16px;height:16px}
-.chats-section .thread-item.active{background:var(--bg-elevated);color:var(--text-primary)}
-.drawer-avatar-btn,.drawer-theme-btn{width:40px;height:40px;border:1px solid var(--border-hairline);background:var(--bg-elevated);color:var(--text-primary);font:500 13px var(--font-sans)}
-.drawer-avatar-btn{border-radius:50%}
-.drawer-theme-btn{border-radius:12px}
-.auth-card h1{text-wrap:balance}
-
-/* Composer invariant: Send stays visible on desktop and mobile. */
-#sendBtn.send-btn{display:inline-flex!important;visibility:visible!important;opacity:1!important;flex:0 0 36px!important;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important}
-</style>
-
-<style id="ultron-one-redesign-v2">
-/* ULTRON One: production polish layered over the existing app shell */
-.model-selector{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}
-.topbar-left:after{display:none!important}
-.ultron-tier-trigger{display:inline-flex;align-items:center;gap:9px;min-height:42px;padding:5px 10px 5px 12px;border:1px solid var(--border-hairline);border-radius:14px;background:var(--bg-surface);color:var(--text-primary);cursor:pointer;text-align:left}
-.tier-trigger-copy{display:grid;gap:2px}.tier-trigger-copy strong{font:650 13px/1.1 var(--font-sans);letter-spacing:-.02em}.tier-trigger-copy small{font:400 10px/1.2 var(--font-sans);color:var(--text-muted)}
-.ultron-tier-trigger>svg{width:15px;height:15px;stroke:var(--text-muted);fill:none;stroke-width:1.8;transition:transform .18s}
-.ultron-tier-trigger[aria-expanded="true"]>svg{transform:rotate(180deg)}
-.ultron-tier-popover{position:absolute;z-index:160;top:58px;left:64px;width:min(330px,calc(100vw - 84px));padding:9px;border:1px solid var(--border-hairline);border-radius:18px;background:var(--bg-surface);box-shadow:0 18px 55px rgba(0,0,0,.22)}
-.ultron-tier-popover[hidden]{display:none}
-.tier-popover-heading{padding:7px 9px 10px;color:var(--text-muted);font:600 10px/1 var(--font-sans);letter-spacing:.08em;text-transform:uppercase}
-.tier-option{display:grid;grid-template-columns:34px minmax(0,1fr) 18px;align-items:center;gap:10px;width:100%;min-height:58px;padding:8px;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--text-primary);text-align:left;cursor:pointer}
-.tier-option:hover,.tier-option:focus-visible{background:var(--bg-elevated)}
-.tier-option.active{border-color:color-mix(in srgb,var(--accent-ink) 35%,transparent);background:var(--bg-elevated)}
-.tier-option>span:nth-child(2){display:grid;gap:4px;min-width:0}.tier-option strong{font:650 12px/1.2 var(--font-sans)}.tier-option small{font:400 10px/1.3 var(--font-sans);color:var(--text-muted)}
-.tier-option-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:10px;background:var(--bg-elevated);font-size:18px}
-.tier-auto{color:#d9778d}.tier-pro{color:#a78bfa}.tier-flash{color:#58a6d8}.tier-check{opacity:0;color:var(--accent-ink);font-weight:700}.tier-option.active .tier-check{opacity:1}
-.tier-popover-foot{margin:7px 3px 1px;padding:10px 7px 3px;border-top:1px solid var(--border-hairline);color:var(--text-muted);font:400 10px/1.4 var(--font-mono)}
-.engine-readout{margin-top:15px;padding:7px 11px;border:1px solid var(--border-hairline);border-radius:999px;background:var(--bg-surface);font-size:10px}
-.engine-chain{display:none!important}
-.ultron-starter-grid{width:min(100%,440px)!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important;margin-top:clamp(28px,6vh,52px)!important;text-align:left}
-.starter-tile{min-height:94px!important;padding:13px!important;display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:space-between!important;gap:10px!important;border:1px solid var(--border-hairline)!important;border-radius:15px!important;background:var(--bg-surface)!important;transition:background .16s,border-color .16s,transform .16s!important}
-.starter-tile:hover{background:var(--bg-elevated)!important;border-color:var(--text-muted)!important}.starter-tile:active{transform:scale(.985)}
-.starter-icon{width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:var(--bg-elevated);color:var(--text-secondary)}
-.starter-icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.starter-write{color:#d87991}.starter-code{color:#a78bfa}.starter-research{color:#5c9fc7}.starter-brainstorm{color:#c59b61}
-.starter-copy{display:grid;gap:3px}.starter-copy strong{font:650 12px/1.2 var(--font-sans);color:var(--text-primary)}.starter-copy small{font:400 10px/1.3 var(--font-sans);color:var(--text-muted)}
-.composer-box{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;grid-template-rows:auto auto!important;align-items:center!important;gap:4px 8px!important;padding:10px!important;border-radius:20px!important}
-.composer-textarea{grid-column:1 / -1!important;grid-row:1!important;width:100%!important;min-height:40px!important;max-height:160px!important;padding:8px 5px!important}
-.attachment-row{grid-column:1!important;grid-row:2!important;order:0!important;justify-self:start!important}
-.composer-actions{grid-column:2!important;grid-row:2!important;justify-self:end!important;gap:6px!important}
-#sendBtn.send-btn{width:38px!important;height:38px!important;min-width:38px!important;min-height:38px!important;border-radius:13px!important;background:#F43F5E!important;color:#fff!important}
-#sendBtn.send-btn:disabled{opacity:.45}
-.web-search-toggle{min-height:36px!important;border-radius:12px!important}
-button:focus-visible,.ultron-tier-trigger:focus-visible{outline:2px solid var(--accent-ink)!important;outline-offset:3px!important}
-@media(max-width:420px){.topbar{padding-left:10px!important;padding-right:10px!important}.topbar-left{gap:6px!important}.ultron-tier-trigger{min-height:40px;padding:5px 8px 5px 10px}.ultron-tier-popover{left:54px;width:min(320px,calc(100vw - 66px))}.ultron-starter-grid{gap:7px!important}.starter-tile{min-height:88px!important;padding:11px!important}.starter-copy strong{font-size:11.5px}.starter-copy small{font-size:9.5px}.composer-wrap{padding-left:10px!important;padding-right:10px!important}}
-@media(max-height:680px) and (max-width:860px){.ultron-starter-grid{margin-top:16px!important}.starter-tile{min-height:76px!important}.hero-mark{margin-bottom:12px!important}.hero-greeting{font-size:1.9rem!important}}
-@media(prefers-reduced-motion:reduce){.ultron-tier-trigger>svg{transition:none}}
-</style>
-
-
-<style id="ultron-personality-themes">
-html[data-personality="unhinged"]{--bg-canvas:#09090b;--bg-surface:#121216;--bg-elevated:#1d1b21;--bg-input:#101014;--text-primary:#f4f4f5;--text-secondary:#b6b6bf;--text-muted:#777781;--border-hairline:#38323c;--accent-terracotta:#ff3158;--accent-hover:#ff5474;--accent-ink:#ff7893;--user-bubble:#21151d;--on-accent:#fff}
-html[data-theme="light"][data-personality="unhinged"]{--bg-canvas:#09090b;--bg-surface:#121216;--bg-elevated:#1d1b21;--bg-input:#101014;--text-primary:#f4f4f5;--text-secondary:#b6b6bf;--text-muted:#777781;--border-hairline:#38323c;--accent-terracotta:#ff3158;--accent-hover:#ff5474;--accent-ink:#ff7893;--user-bubble:#21151d}
-html[data-personality="unhinged"] .send-btn{background:#ff3158!important;color:#fff!important;box-shadow:0 0 0 1px rgba(255,49,88,.2),0 7px 24px rgba(255,49,88,.22)!important}
-html[data-personality="unhinged"] .hero-spark{background:rgba(255,49,88,.13);color:#ff5474}
-html[data-personality="unhinged"] .topbar{border-bottom-color:rgba(255,49,88,.28)}
-html[data-personality="unhinged"] .composer-box:focus-within{border-color:#ff3158;box-shadow:0 0 0 3px rgba(255,49,88,.16),0 12px 34px rgba(255,49,88,.1)}
-html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:9998;opacity:.035;background:repeating-linear-gradient(to bottom,transparent 0px,transparent 3px,#ff3158 4px,transparent 5px);mix-blend-mode:screen}
-.personality-mode-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px;border:1px solid var(--border-hairline);border-radius:14px;background:var(--bg-surface)}
-.personality-mode-copy{display:flex;flex-direction:column;gap:6px;min-width:0}.personality-mode-copy>label{font-weight:650;color:var(--text-primary);cursor:pointer}.personality-mode-copy p{font-size:.78rem;line-height:1.5;color:var(--text-secondary);max-width:360px}.personality-mode-status{font:700 .65rem var(--font-mono);letter-spacing:.12em;color:var(--accent-terracotta)}
-.personality-switch{position:relative;display:inline-flex;flex:0 0 50px;width:50px;height:29px;cursor:pointer}.personality-switch input{position:absolute;width:1px;height:1px;opacity:0}.personality-switch-track{position:absolute;inset:0;border-radius:999px;background:var(--bg-elevated);border:1px solid var(--border-hairline);transition:background .2s,border-color .2s}.personality-switch-track:before{content:"";position:absolute;width:21px;height:21px;left:3px;top:3px;border-radius:50%;background:var(--text-muted);transition:transform .2s,background .2s}.personality-switch input:checked+.personality-switch-track{background:rgba(255,49,88,.18);border-color:#ff3158}.personality-switch input:checked+.personality-switch-track:before{transform:translateX(21px);background:#ff3158}.personality-switch input:focus-visible+.personality-switch-track{outline:3px solid color-mix(in srgb,#ff3158 45%,transparent);outline-offset:3px}
-</style>
-<style id="ultron-phase1-ux">
-/* Phase 1: clearer onboarding and a mode-first composer */
-.ultron-intro-card{max-width:420px;margin:0 auto 20px;padding:22px 20px;border:1px solid var(--border-hairline);border-radius:18px;background:var(--bg-surface);text-align:left}
-.ultron-intro-card .ultron-intro-kicker{display:block;margin-bottom:10px;color:var(--text-muted);font:600 10px/1.4 var(--font-mono);letter-spacing:.12em}
-.ultron-intro-card h2{margin:0 0 10px;color:var(--text-primary);font:700 clamp(1.35rem,5vw,1.8rem)/1.15 var(--font-sans);letter-spacing:-.04em}
-.ultron-intro-card p{margin:7px 0;color:var(--text-secondary);font:400 13px/1.6 var(--font-sans)}
-.ultron-intro-actions{display:flex;align-items:center;gap:12px;margin-top:17px}
-.ultron-intro-enter{min-height:42px;padding:0 16px;border:1px solid var(--accent-terracotta);border-radius:10px;background:var(--accent-terracotta);color:#fff;font:600 12px var(--font-sans);cursor:pointer}
-[data-theme="dark"] .ultron-intro-enter{color:#171a24}
-.ultron-intro-skip{min-height:42px;padding:0 10px;border:0;background:transparent;color:var(--text-secondary);font:500 12px var(--font-sans);cursor:pointer}
-#composerModeToggle{width:min(100%,760px);justify-content:flex-start;margin:0 auto 10px;padding:3px;border:1px solid var(--border-hairline);border-radius:12px;background:var(--bg-surface);gap:3px}
-#composerModeToggle .mode-toggle-btn{min-width:0;min-height:36px;flex:1;padding:8px 12px;border-radius:9px;color:var(--text-secondary);font:600 12px var(--font-sans);transition:background .15s,color .15s}
-#composerModeToggle .mode-toggle-btn.active{background:var(--bg-elevated);color:var(--text-primary);box-shadow:inset 0 0 0 1px var(--border-hairline)}
-#composerModeToggle .mode-toggle-btn[data-mode="research"].active{color:var(--accent-terracotta)}
-#composerModeToggle .mode-toggle-btn[data-mode="create"].active{color:var(--text-primary)}
-.composer-wrap{padding-top:8px}
-.composer-box{border-radius:17px}
-.composer-textarea{min-height:48px}
-.composer-status{display:inline-flex;align-items:center;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mode-toggle-btn:focus-visible,.ultron-intro-enter:focus-visible,.ultron-intro-skip:focus-visible{outline:2px solid var(--accent-terracotta);outline-offset:3px}.composer-textarea:focus,.composer-textarea:focus-visible{outline:none!important;box-shadow:none!important;border:0!important}
-@media(max-width:600px){#composerModeToggle{margin-bottom:8px}#composerModeToggle .mode-toggle-btn{min-height:40px;padding:9px 6px}.ultron-intro-card{padding:18px 16px}.composer-wrap{padding-left:12px;padding-right:12px}.composer-status{max-width:34vw}}
-@media(prefers-reduced-motion:reduce){#composerModeToggle .mode-toggle-btn{transition:none}}
-</style>
 </head>
 <body>
-<div class="app-shell">
+<div class="app-shell" inert>
 <aside class="sidebar" id="sidebar" aria-label="Main navigation">
   <div class="drawer-header">
     <div class="brand-title" aria-label="ULTRON">
@@ -1008,8 +33,8 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
     </button>
     <button class="drawer-close-btn" id="closeSidebarBtn" aria-label="Close menu" title="Close"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
-  <button class="drawer-chat-btn" id="newChatBtn"><svg viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"></path></svg><span>New conversation</span></button>
-  <input type="search" class="search-box drawer-search-input" id="searchInput" placeholder="Search" />
+  <button class="drawer-chat-btn" id="newChatBtn"><svg viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"></path></svg><span>New chat</span></button>
+  <input type="search" class="search-box drawer-search-input" id="searchInput" placeholder="Search chats" aria-label="Search chats" />
   <div class="drawer-scroll">
     <section class="drawer-section pinned-section-dynamic" id="pinnedSection" hidden><div class="drawer-section-label">Pinned</div><div id="pinnedThreadList"></div></section>
     <section class="drawer-section projects-section-dynamic" id="projectsSection" hidden><div class="drawer-section-label">Projects</div><div id="projectsList"></div></section>
@@ -1028,7 +53,7 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
     </section>
   </div>
   <div class="drawer-bottom-bar">
-    <div class="drawer-footer-actions"><button class="drawer-avatar-btn" id="openSettingsBtn" aria-label="Settings" title="Settings">SM</button><button id="themeToggleBtn" class="drawer-theme-btn" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button></div>
+    <div class="drawer-footer-actions"><button class="drawer-avatar-btn" id="openSettingsBtn" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4 1-2h4l1 2 3 2 2-.1 2 3.6-1.5 2.1v1.5L22 15l-2 3.5-2-.1-3 1.6-1 2h-4l-1-2-3-1.6-2 .1L2 15l1.5-2v-2L2 9l2-3.5L6 6Z"/><circle cx="12" cy="12" r="3"/></svg>Settings</button><button id="themeToggleBtn" class="drawer-theme-btn" type="button" aria-label="Switch to light mode" title="Switch to light mode"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button></div>
     <span id="providerBadge" hidden>Worker</span><span id="themeLabel" hidden>Dark</span>
   </div>
 </aside>
@@ -1036,22 +61,21 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
 <main class="main-view">
 <header class="topbar">
 <div class="topbar-left">
-<button class="icon-btn mobile-menu-btn" id="openSidebarBtn" title="Open menu" aria-label="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-<select class="model-selector" id="modelSelect" aria-label="AI connection"><option value="cloudflare-worker">Cloudflare Worker</option><option value="offline-synth">Offline Sandbox</option></select>
+<button class="icon-btn mobile-menu-btn" id="openSidebarBtn" title="Open menu" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
 <button class="ultron-tier-trigger" id="ultronTierTrigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ultronTierPopover">
-  <span class="tier-trigger-copy"><strong id="ultronTierName">ULTRON One</strong><small id="ultronTierDescription">Auto router</small></span>
+  <span class="tier-trigger-copy"><strong id="ultronTierName">ULTRON One</strong><small id="ultronTierDescription">Automatic routing</small></span>
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
 </button>
 <div class="ultron-tier-popover" id="ultronTierPopover" role="dialog" aria-label="Choose intelligence tier" hidden>
   <div class="tier-popover-heading">Choose intelligence</div>
-  <button type="button" class="tier-option active" data-tier="one"><span class="tier-option-icon tier-auto">✳</span><span><strong>ULTRON One</strong><small>Automatic routing for everyday use</small></span><span class="tier-check">✓</span></button>
-  <button type="button" class="tier-option" data-tier="pro"><span class="tier-option-icon tier-pro">◇</span><span><strong>ULTRON Pro</strong><small>Stronger model for complex work</small></span><span class="tier-check">✓</span></button>
-  <button type="button" class="tier-option" data-tier="flash"><span class="tier-option-icon tier-flash">ϟ</span><span><strong>ULTRON Flash</strong><small>Lightweight model for quick replies</small></span><span class="tier-check">✓</span></button>
-  <div class="tier-popover-foot">Provider failover: Gemini → Groq → Cloudflare AI</div>
+  <button type="button" class="tier-option active" data-tier="one"><span class="tier-option-icon"><svg viewBox="0 0 24 24"><path d="M12 3c1.5 6 3 7.5 9 9-6 1.5-7.5 3-9 9-1.5-6-3-7.5-9-9 6-1.5 7.5-3 9-9Z"/></svg></span><span><strong>ULTRON One</strong><small>Automatic routing for everyday use</small></span><span class="tier-check">✓</span></button>
+  <button type="button" class="tier-option" data-tier="pro"><span class="tier-option-icon"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></span><span><strong>ULTRON Pro</strong><small>Stronger model for complex work</small></span><span class="tier-check">✓</span></button>
+  <button type="button" class="tier-option" data-tier="flash"><span class="tier-option-icon"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8L20 9h-8Z"/></svg></span><span><strong>ULTRON Flash</strong><small>Lightweight model for quick replies</small></span><span class="tier-check">✓</span></button>
+  <div class="tier-popover-foot">ULTRON switches providers if a service is busy.</div>
 </div>
 </div>
 <div class="topbar-right">
-<button class="icon-btn top-new-chat-btn" id="mobileNewChatBtn" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="1.8 3.2"/><path d="m8 16 1-3.4 6.8-6.8a1.7 1.7 0 0 1 2.4 2.4l-6.8 6.8L8 16Z"/></svg></button>
+<button class="icon-btn top-new-chat-btn" id="mobileNewChatBtn" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M10 14l1-4 7-7a2 2 0 0 1 3 3l-7 7Z"/></svg></button>
 <button class="top-profile-btn" id="topProfileBtn" title="Account and settings" aria-label="Account and settings">S</button>
 </div>
 <span id="workingChatName" class="working-chat-name" hidden>New Conversation</span>
@@ -1064,13 +88,13 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
 </div>
 <div class="composer-wrap">
 <div id="skillStrip" class="skill-strip" aria-live="polite" hidden></div>
-<div class="mode-toggle" id="composerModeToggle" role="group" aria-label="Choose response mode"><button type="button" class="mode-toggle-btn active" data-mode="chat" aria-pressed="true">Chat</button><button type="button" class="mode-toggle-btn" data-mode="research" aria-pressed="false">Research</button><button type="button" class="mode-toggle-btn" data-mode="create" aria-pressed="false">Create</button></div>
 <div class="composer-box">
 <div class="attachment-row"><button class="footer-btn attach-btn" type="button" id="attachFilesBtn" aria-label="Attach files" title="Attach files"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><input id="attachmentInput" type="file" multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yaml,.yml,.log" hidden></div>
 <textarea id="promptInput" class="composer-textarea" rows="1" enterkeyhint="enter" placeholder="Ask ULTRON" aria-label="Message"></textarea>
 <div id="slashCommandMenu" class="slash-command-menu" role="listbox" aria-label="Slash commands" hidden></div><div id="attachmentPreview" class="attachment-preview"></div>
-<div class="composer-actions"><span class="composer-status" id="engineStatus">Engine: Cloudflare Worker Ready</span><button class="web-search-toggle" id="webSearchToggle" type="button" aria-pressed="false" title="Research: use Google Search for current information"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>Search</button><button class="send-btn" id="sendBtn" type="button" title="Send message" aria-label="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
-</div><div class="home-indicator" aria-hidden="true"></div></div>
+<div class="mode-toggle" id="composerModeToggle" role="group" aria-label="Choose response mode"><button type="button" class="mode-toggle-btn active" data-mode="chat" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H4l1.5-3.5A8 8 0 1 1 20 11Z"/></svg>Chat</button><button type="button" class="mode-toggle-btn" id="webSearchToggle" data-mode="research" title="Search the web and cite sources" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>Research</button><button type="button" class="mode-toggle-btn" data-mode="create" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6c1 5 2 6 7 7-5 1-6 2-7 7-1-5-2-6-7-7 5-1 6-2 7-7ZM18 2v6m-3-3h6"/></svg>Create</button></div>
+<div class="composer-actions"><span class="composer-status" id="engineStatus" role="status"></span><button class="send-btn" id="sendBtn" type="button" title="Send message" aria-label="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
+</div></div>
 </main>
 <aside class="artifact-pane" id="artifactPane">
 <div class="artifact-header">
@@ -1088,40 +112,50 @@ html[data-personality="unhinged"] body:before{content:"";position:fixed;inset:0;
 </div>
 </aside>
 </div>
-<div class="auth-gate" id="authGate">
+<div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="signInTitle">
   <div class="auth-card">
-    <div class="auth-brand"><svg viewBox="280 350 520 315" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M299 655 476 656 537 577 597 656 780 656 610 444 539 362Z M517 553 504 570 458 619 369 618 468 502Z M563 552 608 499 710 621 618 622Z M536 427 581 472 539 521 499 470Z"/></svg> ULTRON</div>
-    <h1>Gemini, through your own Worker</h1>
-    <p>Sign in with Google to start chatting. Your conversations stay in this browser and are not visible to other visitors.</p>
+    <div class="auth-brand"><svg viewBox="280 350 520 315" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M299 655 476 656 537 577 597 656 780 656 610 444 539 362Z M517 553 504 570 458 619 369 618 468 502Z M563 552 608 499 710 621 618 622Z M536 427 581 472 539 521 499 470Z"/></svg></div>
+    <h1 id="signInTitle">Welcome to ULTRON</h1>
+    <p>Sign in to start a conversation or pick up where you left off.</p>
     <div class="google-signin-slot" id="googleSignInButton"></div>
-    <p class="auth-privacy">By continuing, you agree to the <a href="./privacy.html" target="_blank" rel="noopener">Privacy Notice</a>.</p>
+    <p class="auth-privacy">ULTRON saves chats on this device and syncs recent text to your account. <a href="./privacy.html" target="_blank" rel="noopener">Privacy notice</a></p>
     <p class="auth-error" id="googleSignInError" role="status"></p>
+    <button class="footer-btn" id="retrySignInBtn" type="button" hidden>Try again</button>
   </div>
 </div>
-<div class="modal-backdrop" id="settingsModal">
+<div class="modal-backdrop" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
 <div class="modal-card">
-<div class="settings-heading"><h3>ULTRON account</h3><button class="settings-close-btn" id="settingsCloseBtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-<div class="account-row"><span id="googleAccountLabel">Not signed in</span><a href="./privacy.html" target="_blank" rel="noopener">Privacy notice</a><button id="googleSignOutBtn" type="button">Sign out</button></div>
-<h3>Cloudflare Worker Setup</h3>
-<p style="font-size:0.83rem; color:var(--text-secondary);">
-ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudflare Worker Secrets. Never paste it into this website.
-</p>
-<div class="field-group">
-<label>Cloudflare Worker URL</label>
-<input type="text" id="workerUrlInput" value="https://openclaude-api.sharonmathew023.workers.dev/chat/completions" />
+<div class="settings-heading"><h3 id="settingsTitle">Settings</h3><button class="settings-close-btn" id="settingsCloseBtn" type="button" aria-label="Close settings" title="Close settings"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+<div class="settings-nav" role="group" aria-label="Settings sections">
+<button type="button" data-panel="general" aria-controls="generalPanel" aria-pressed="true">General</button>
+<button type="button" data-panel="connections" aria-controls="connectionsPanel" aria-pressed="false" id="connectionsBtn" hidden>Connections</button>
+<button type="button" data-panel="skills" aria-controls="skillsPanel" aria-pressed="false">Skills</button>
 </div>
-<p style="font-size:0.78rem;color:var(--text-muted);">Private connector tools are available only to the ULTRON owner account after Google sign-in.</p>
+<div class="settings-content">
+<section class="settings-panel" id="generalPanel">
+<div class="account-row"><span id="googleAccountLabel">Not signed in</span><a href="./privacy.html" target="_blank" rel="noopener">Privacy notice</a><button id="googleSignOutBtn" type="button">Sign out</button></div>
 <div class="field-group ultron-personality-setting">
 <div class="personality-mode-row">
-<div class="personality-mode-copy"><label for="unhingedModeToggle">ULTRON Personality</label><p>Normal mode keeps ULTRON composed. Unhinged mode unlocks the chaos and changes the chat theme.</p><span id="personalityModeStatus" class="personality-mode-status">NORMAL MODE</span></div>
+<div class="personality-mode-copy"><label for="unhingedModeToggle">Unhinged mode</label><p>Use a playful voice and a bolder theme.</p><span id="personalityModeStatus" class="personality-mode-status">NORMAL MODE</span></div>
 <label class="personality-switch" aria-label="Enable Unhinged ULTRON"><input type="checkbox" id="unhingedModeToggle"><span class="personality-switch-track"></span></label>
 </div>
 </div>
 <div class="field-group">
-<label>Project System Prompt</label>
+<label for="sysPromptInput">Custom instructions</label>
 <textarea id="sysPromptInput" rows="3">You are ULTRON, a helpful, concise AI assistant.</textarea>
 </div>
-<div class="field-group" style="border-top:1px solid var(--border-hairline); padding-top:14px;">
+<details class="connection-settings">
+<summary>AI connection</summary>
+<div class="field-group"><label for="modelSelect">Service</label><select class="model-selector" id="modelSelect" aria-label="AI connection"><option value="cloudflare-worker">Cloudflare Worker</option><option value="offline-synth">Offline Sandbox</option></select></div>
+<div class="field-group">
+<label for="workerUrlInput">Cloudflare Worker URL</label>
+<input type="text" id="workerUrlInput" value="https://openclaude-api.sharonmathew023.workers.dev/chat/completions" />
+</div>
+<p>Use your trusted Worker endpoint. Keep API keys in Cloudflare.</p>
+</details>
+</section>
+<section class="settings-panel" id="skillsPanel" hidden>
+<div class="field-group">
 <div class="skill-engine-head"><label>Skill Engine 2.0</label><span class="skill-engine-stats" id="skillEngineStats">Loading skills…</span></div>
 <p class="skill-engine-help">Skills are markdown files with front matter. Type <strong>/</strong> to browse them, use several at once (<strong>/research /code-review …</strong>), or let ULTRON auto-detect them from trigger phrases. Uploaded skills are untrusted: they cannot read keys, change sign-in, run code, or use a tool you have not approved.</p>
 <div class="skill-engine-actions">
@@ -1147,18 +181,20 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 <div class="skill-editor-actions"><button class="footer-btn" type="button" id="skillEditorCancel">Cancel</button><button class="footer-btn" type="button" id="skillEditorSave">Add skill</button><button class="footer-btn" type="button" id="skillEditorClose">Close</button></div>
 </div>
 </div>
-<div class="field-group" id="appConnectorsSection" style="display:none; border-top:1px solid var(--border-hairline); padding-top:14px;">
-<label>App connectors</label>
-<p style="font-size:0.75rem; color:var(--text-muted);">Connect apps through Composio. Your Composio API key stays in Cloudflare.</p>
+</section>
+<section class="settings-panel" id="connectionsPanel" hidden>
+<div class="field-group" id="appConnectorsSection" style="display:none">
+<h4>GitHub</h4>
+<p>Connect through Composio for read-only access to GitHub.</p>
 <div style="display:flex; gap:8px; flex-wrap:wrap;">
 <button class="footer-btn" type="button" id="connectGithubBtn">Connect GitHub</button>
 <button class="footer-btn" type="button" id="checkConnectorsBtn">Check status</button>
 </div>
-<p id="connectorStatus" style="font-size:0.75rem; color:var(--text-muted);">GitHub: Not connected</p>
+<p id="connectorStatus" role="status">GitHub: Not connected</p>
 </div>
-<div class="field-group" id="phoneControlSection" style="display:none; border-top:1px solid var(--border-hairline); padding-top:14px;">
-<label>Phone control (local agent)</label>
-<p style="font-size:0.75rem; color:var(--text-muted);">Runs on this computer only. The token stays in this tab's memory. It is never sent to Cloudflare and is never saved. While connected, a turn uses phone tools instead of GitHub tools. Screenshots do not stay only on this computer: they are sent to Cloudflare and Google Gemini.</p>
+<div class="field-group" id="phoneControlSection" style="display:none">
+<h4>Android phone</h4>
+<p>Start the local agent on the computer connected to your phone. The token stays in this tab. Each phone action needs approval here and in your terminal. Disconnect to use GitHub.</p>
 <div class="field-group">
 <label for="deviceAgentUrlInput">Local agent address</label>
 <input type="text" id="deviceAgentUrlInput" value="http://127.0.0.1:8765" autocomplete="off" spellcheck="false" />
@@ -1171,11 +207,13 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 <button class="footer-btn" type="button" id="deviceConnectBtn">Connect</button>
 <button class="footer-btn" type="button" id="deviceDisconnectBtn">Disconnect</button>
 </div>
-<p id="deviceStatus" style="font-size:0.75rem; color:var(--text-muted);">Phone: not connected</p>
+<p id="deviceStatus" role="status">Phone: not connected</p>
 </div>
-<div class="settings-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
-<button class="footer-btn" id="exportDataBtn">Export JSON</button>
-<button class="settings-save-btn" id="saveSettingsBtn" type="button">Save &amp; Close</button>
+</section>
+</div>
+<div class="settings-footer">
+<button class="footer-btn" id="exportDataBtn">Export chats</button>
+<button class="settings-save-btn" id="saveSettingsBtn" type="button">Save changes</button>
 </div>
 </div>
 </div>
@@ -1205,7 +243,7 @@ ULTRON sends requests to your Cloudflare Worker. Keep GEMINI_API_KEY in Cloudfla
 <script src="./skill-rules.js?v=skill-engine-2"></script>
 <script src="./builtin-skills.js?v=skill-engine-2"></script>
 <script src="./skill-engine.js?v=skill-engine-2"></script>
-<script src="./device-client.js?v=device-3"></script>
+<script src="./device-client.js?v=2026.12.25.1"></script>
 <script>
 const GOOGLE_CLIENT_ID = '299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com';
 let googleCredential = null;
@@ -1235,16 +273,17 @@ function setComposerMode(mode) {
   if (prompt) prompt.placeholder = mode === 'research' ? 'What should ULTRON research?' : mode === 'create' ? 'Describe what you want ULTRON to create…' : 'Ask ULTRON anything…';
 }
 document.querySelectorAll('#composerModeToggle [data-mode]').forEach(button => {
-  button.addEventListener('click', () => setComposerMode(button.dataset.mode));
+  button.addEventListener('click', () => {
+    setComposerMode(button.dataset.mode);
+    state.composerMode = currentComposerMode;
+    saveState();
+  });
 });
-function toggleWebSearch() {
-  setComposerMode(webSearchEnabled ? 'chat' : 'research');
-}
-document.getElementById('webSearchToggle').addEventListener('click', toggleWebSearch);
 function decodeGooglePayload(token) {
   try {
     const part = token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
-    return JSON.parse(atob(part.padEnd(Math.ceil(part.length/4)*4,'=')));
+    const bytes = atob(part.padEnd(Math.ceil(part.length/4)*4,'='));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes, c => c.charCodeAt(0))));
   } catch (error) { return null; }
 }
 function getGoogleCredential() {
@@ -1265,7 +304,24 @@ function getGoogleCredential() {
   googleAccountName = payload.given_name || (payload.name ? payload.name.split(' ')[0] : '') || '';
   return googleCredential;
 }
+function showWorkspace() {
+  document.getElementById('authGate').style.display = 'none';
+  document.querySelector('.app-shell').inert = false;
+}
 function showGoogleLogin(message='') {
+  closeSettingsModal();
+  closeDrawer();
+  closeChatActionModal();
+  document.getElementById('connectionsBtn').hidden = true;
+  document.getElementById('ultronTierPopover').hidden = true;
+  document.getElementById('ultronTierTrigger').setAttribute('aria-expanded', 'false');
+  document.getElementById('artifactPane').classList.remove('open');
+  document.getElementById('artifactFrame').removeAttribute('srcdoc');
+  document.getElementById('promptInput').value = '';
+  document.getElementById('searchInput').value = '';
+  document.getElementById('modelSelect').value = 'cloudflare-worker';
+  document.querySelector('.app-shell').inert = true;
+  document.getElementById('retrySignInBtn').hidden = !message || !!document.getElementById('googleSignInButton').childElementCount;
   document.getElementById('authGate').style.display='flex';
   document.getElementById('googleSignInError').textContent=message;
 }
@@ -1274,6 +330,7 @@ let ultronIdleTimer = null;
 function expireInactiveGoogleSession() {
   if (ultronIdleTimer) clearTimeout(ultronIdleTimer);
   ultronIdleTimer = null;
+  flushThreadSave();
   clearAccountTransientRuntime();
   googleCredential = null;
   googleAccountEmail = '';
@@ -1310,9 +367,8 @@ function onGoogleCredential(response) {
   googleAccountName = payload.given_name || (payload.name ? payload.name.split(' ')[0] : '') || '';
   void activateAccountWorkspace().then(onWidgetWorkspaceActivated);
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
-  const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
-  document.getElementById('authGate').style.display='none';
+  showWorkspace();
   document.getElementById('googleSignInError').textContent='';
 }
 async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
@@ -1321,6 +377,8 @@ async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
   phoneWorkerReady = false;
   const section = document.getElementById('appConnectorsSection');
   const phoneSection = document.getElementById('phoneControlSection');
+  const connectionsButton = document.getElementById('connectionsBtn');
+  connectionsButton.hidden = true;
   if (phoneSection) phoneSection.style.display = 'none';
   if (section) section.style.display = 'none';
   const credential = getGoogleCredential();
@@ -1337,9 +395,13 @@ async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
     connectedAppsAvailable = false;
   }
   if (expectedEpoch !== accountSessionEpoch) return;
+  connectionsButton.hidden = !connectedAppsAvailable;
   if (section) section.style.display = connectedAppsAvailable ? '' : 'none';
   if (phoneSection) phoneSection.style.display = connectedAppsAvailable ? '' : 'none';
-  if (!connectedAppsAvailable) return;
+  if (!connectedAppsAvailable) {
+    if (!document.getElementById('connectionsPanel').hidden) showSettingsPanel('general');
+    return;
+  }
   if (!phoneWorkerReady) renderDeviceStatus('Phone: configure both device secrets and the replay guard on the Worker, then reload.', true);
   if (state.composioSessionId || state.githubAuthorizationPending) {
     state.composioSessionId = '';
@@ -1352,10 +414,10 @@ function restoreGoogleSessionUI() {
   void activateAccountWorkspace().then(onWidgetWorkspaceActivated);
   document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
   const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
-  const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
-  document.getElementById('authGate').style.display='none';
+  showWorkspace();
   return true;
 }
+document.getElementById('retrySignInBtn').addEventListener('click', () => location.reload());
 function initializeGoogleSignIn(attempt=0) {
   const slot = document.getElementById('googleSignInButton');
   if (!slot) return;
@@ -1369,16 +431,17 @@ function initializeGoogleSignIn(attempt=0) {
       if (getGoogleCredential()) {
         document.getElementById('googleAccountLabel').textContent = googleAccountEmail;
         const avatar=document.getElementById('topProfileBtn');if(avatar)avatar.textContent=(googleAccountName||'S').slice(0,1).toUpperCase();
-        const greeting=document.getElementById('greetingName');if(greeting)greeting.textContent=googleAccountName||'there';
-        document.getElementById('authGate').style.display='none';
+        showWorkspace();
       } else showGoogleLogin();
     } catch (_) {
-      showGoogleLogin('Google sign-in could not initialize. Refresh the page and try again.');
+      if (!getGoogleCredential()) showGoogleLogin('Google sign-in could not initialize. Refresh the page and try again.');
     }
     return;
   }
   if (attempt < 40) {
     setTimeout(()=>initializeGoogleSignIn(attempt+1),250);
+  } else if (getGoogleCredential()) {
+    return;
   } else if (window.__ultronGoogleScriptFailed) {
     showGoogleLogin('Google sign-in was blocked or could not load. Check your connection and allow accounts.google.com, then refresh.');
   } else {
@@ -1446,7 +509,6 @@ workerUrl: 'https://openclaude-api.sharonmathew023.workers.dev/chat/completions'
 composioSessionId: '',
 model: 'auto',
 unhingedMode: false,
-introSeen: false,
 systemPrompt: 'You are ULTRON, a helpful, concise AI assistant.',
 customSkills: [],
 skills: [],
@@ -1525,43 +587,37 @@ tx.onabort = () => reject(tx.error || new Error('Conversation save was interrupt
 });
 }
 
-function writeWorkspaceMetadata() {
+function writeWorkspaceMetadata(sync = true) {
 const safe = { ...state };
 delete safe.threads;
 delete safe.accessToken; // private Worker tokens must never enter persistent browser storage
 safe.threadStorageVersion = THREAD_DB_VERSION;
 localStorage.setItem(activeStorageKey || STORAGE_KEY, JSON.stringify(safe));
-scheduleCloudArchiveSync();
+if (sync) scheduleCloudArchiveSync();
 }
 
 function scheduleThreadSave() {
-if (!threadStorageReady || !threadDatabase) return;
-clearTimeout(threadSaveTimer);
-threadSaveTimer = setTimeout(() => {
-threadSaveTimer = null;
-const snapshot = state.threads.map(thread => ({ ...thread }));
-threadWriteQueue = threadWriteQueue.then(() => writeThreadSnapshot(threadDatabase, snapshot))
-.then(() => writeWorkspaceMetadata())
-.catch(error => {
-console.warn('OpenClaude IndexedDB save failed; returning to browser storage:', error);
-threadStorageReady = false;
-try { const fallbackSafe = { ...state }; delete fallbackSafe.accessToken; delete fallbackSafe.threads; localStorage.setItem(activeStorageKey || STORAGE_KEY, JSON.stringify(fallbackSafe)); } catch (fallbackError) {
-console.warn('OpenClaude browser storage fallback also failed:', fallbackError);
-}
-});
-}, 650);
+  if (!threadStorageReady || !threadDatabase) return;
+  clearTimeout(threadSaveTimer);
+  threadSaveTimer = setTimeout(flushThreadSave, 650);
 }
 
 function flushThreadSave() {
-if (!threadStorageReady || !threadDatabase) return;
-if (threadSaveTimer) {
-clearTimeout(threadSaveTimer);
-threadSaveTimer = null;
-const snapshot = state.threads.map(thread => ({ ...thread }));
-threadWriteQueue = threadWriteQueue.then(() => writeThreadSnapshot(threadDatabase, snapshot))
-.then(() => writeWorkspaceMetadata())
-.catch(error => console.warn('OpenClaude could not finish its last conversation save:', error));
-}
+  if (!threadStorageReady || !threadDatabase || !threadSaveTimer) return;
+  clearTimeout(threadSaveTimer);
+  threadSaveTimer = null;
+  const db = threadDatabase;
+  const epoch = accountSessionEpoch;
+  const snapshot = state.threads.map(thread => ({ ...thread, messages: thread.messages.slice() }));
+  threadWriteQueue = threadWriteQueue.then(() => writeThreadSnapshot(db, snapshot))
+    .then(() => {
+      if (epoch === accountSessionEpoch && db === threadDatabase) writeWorkspaceMetadata();
+    })
+    .catch(error => {
+      if (epoch !== accountSessionEpoch || db !== threadDatabase) return;
+      console.warn('ULTRON could not save this conversation:', error);
+      showToast('Could not save changes on this device. Export your chats in Settings.');
+    });
 }
 
 async function initializeThreadStorage(expectedEpoch = accountSessionEpoch) {
@@ -1583,12 +639,12 @@ threadStorageReady = true;
 if (!state.threads.some(thread => thread.id === state.activeThreadId)) {
 state.activeThreadId = state.threads[0]?.id || null;
 }
-const requestedChat = (location.hash.match(/(?:^#|&)chat=([^&]+)/) || [])[1];
+const requestedChat = new URLSearchParams(location.hash.slice(1)).get('chat');
 if (requestedChat) {
-const target = state.threads.find(thread => thread.id === decodeURIComponent(requestedChat));
+const target = state.threads.find(thread => thread.id === requestedChat);
 if (target) state.activeThreadId = target.id;
 }
-writeWorkspaceMetadata();
+writeWorkspaceMetadata(false);
 renderSidebar();
 renderChat();
 void restoreCloudArchive(expectedEpoch);
@@ -1601,6 +657,9 @@ console.warn('OpenClaude is using browser storage because IndexedDB could not st
 let accountSessionEpoch = 0;
 let cloudArchiveTimer = null;
 let cloudArchiveSyncing = false;
+let archiveRestorePending = false;
+let archiveSyncPending = false;
+let archiveReadFailed = false;
 let userMemoryFacts = [];
 let memoryLoadedForAccount = '';
 function clearAccountTransientRuntime() {
@@ -1620,6 +679,7 @@ function clearAccountTransientRuntime() {
     cloudArchiveTimer = null;
   }
   cloudArchiveSyncing = false;
+  archiveRestorePending = archiveSyncPending = archiveReadFailed = false;
   userMemoryFacts = [];
   memoryLoadedForAccount = '';
   connectedAppsAvailable = false;
@@ -1638,7 +698,6 @@ async function activateAccountWorkspace() {
   const databaseName = getThreadDatabaseName();
   if (!email || !storageKey || !databaseName) return accountSessionEpoch;
   if (activeAccountEmail === email && activeStorageKey === storageKey && threadStorageReady) return accountSessionEpoch;
-  if (threadSaveTimer) clearTimeout(threadSaveTimer);
   if (threadStorageReady) flushThreadSave();
   await threadWriteQueue;
   if ((googleAccountEmail || '').trim().toLowerCase() !== email) return accountSessionEpoch;
@@ -1651,12 +710,13 @@ async function activateAccountWorkspace() {
   activeStorageKey = storageKey;
   activeThreadDbName = databaseName;
   state = readStoredState();
+  restoreWorkspacePreferences();
   if (state.systemPrompt === 'You are OpenClaude, a helpful, concise, open-source AI assistant.') {
     state.systemPrompt = 'You are ULTRON, a helpful, concise AI assistant.';
   }
-  const requestedChat = (location.hash.match(/(?:^#|&)chat=([^&]+)/) || [])[1];
+  const requestedChat = new URLSearchParams(location.hash.slice(1)).get('chat');
   if (requestedChat) {
-    const target = state.threads.find(thread => thread.id === decodeURIComponent(requestedChat));
+    const target = state.threads.find(thread => thread.id === requestedChat);
     if (target) state.activeThreadId = target.id;
   }
   renderSidebar();
@@ -1673,7 +733,7 @@ async function cloudStoreRequest(resource, method, payload) {
   const credential = getGoogleCredential();
   if (!credential) return null;
   const response = await fetch(cloudStoreUrl(resource), {
-    method,
+    method, redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { Authorization: 'Bearer ' + credential, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
     body: payload ? JSON.stringify(payload) : undefined
   });
@@ -1682,20 +742,34 @@ async function cloudStoreRequest(resource, method, payload) {
   return data;
 }
 function makeCloudArchive() {
-  const threads = (Array.isArray(state.threads) ? state.threads : []).slice(-40).map(thread => ({
-    id: String(thread.id || ''),
-    title: String(thread.title || 'Conversation').slice(0, 160),
-    starred: Boolean(thread.starred),
-    updatedAt: Number(thread.updatedAt) || Date.now(),
-    messages: (Array.isArray(thread.messages) ? thread.messages : []).slice(-100).map(message => ({
-      role: message.role,
-      content: typeof message.content === 'string'
-        ? message.content.slice(0, 12000)
-        : Array.isArray(message.content)
-          ? message.content.filter(part => part && typeof part.text === 'string').map(part => part.text.slice(0, 12000)).join('\n')
-          : ''
-    })).filter(message => ['user','assistant'].includes(message.role))
-  }));
+  // Bound UTF-8 bytes as well as message counts. Both limits apply to the Worker.
+  const threads = [];
+  const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length + 1;
+  let remaining = 119_000;
+  for (const thread of state.threads || []) {
+    if (threads.length === 40) break;
+    if (!thread.messages?.length || thread.locked || thread.lockHash || thread.lockPassword) continue;
+    const entry = {
+      id: String(thread.id || ''), title: String(thread.title || 'Conversation').slice(0, 160),
+      starred: Boolean(thread.starred), updatedAt: Number(thread.updatedAt) || Date.now(), messages: []
+    };
+    let size = bytes(entry);
+    for (const message of thread.messages.slice(-100).reverse()) {
+      if (!['user', 'assistant'].includes(message.role)) continue;
+      const raw = Array.isArray(message.content)
+        ? message.content.map(part => part?.text || '').join('\n')
+        : message.content;
+      if (typeof raw !== 'string') continue;
+      const item = { role: message.role, content: raw.slice(0, 12000) };
+      const length = bytes(item);
+      if (size + length > remaining) break;
+      entry.messages.unshift(item);
+      size += length;
+    }
+    if (!entry.messages.length) continue;
+    remaining -= size;
+    threads.push(entry);
+  }
   return { threads };
 }
 async function loadCloudMemory(expectedEpoch = accountSessionEpoch) {
@@ -1736,12 +810,20 @@ async function learnFromPrompt(text, expectedEpoch = accountSessionEpoch) {
 }
 function scheduleCloudArchiveSync() {
   if (!getGoogleCredential() || !activeAccountEmail) return;
+  if (archiveRestorePending || cloudArchiveSyncing) {
+    archiveSyncPending = true;
+    return;
+  }
   const epoch = accountSessionEpoch;
   clearTimeout(cloudArchiveTimer);
   cloudArchiveTimer = setTimeout(() => { void syncCloudArchive(epoch); }, 1800);
 }
 async function syncCloudArchive(expectedEpoch = accountSessionEpoch) {
   if (cloudArchiveSyncing || expectedEpoch !== accountSessionEpoch || !getGoogleCredential() || !activeAccountEmail) return;
+  if (archiveReadFailed) {
+    await restoreCloudArchive(expectedEpoch);
+    if (archiveReadFailed || expectedEpoch !== accountSessionEpoch) return;
+  }
   const account = activeAccountEmail;
   cloudArchiveSyncing = true;
   try {
@@ -1750,29 +832,48 @@ async function syncCloudArchive(expectedEpoch = accountSessionEpoch) {
     await cloudStoreRequest('conversations', 'PUT', archive);
   }
   catch (error) { console.warn('ULTRON cloud archive sync failed:', error.message); }
-  finally { cloudArchiveSyncing = false; }
+  finally {
+    if (expectedEpoch === accountSessionEpoch) {
+      cloudArchiveSyncing = false;
+      if (archiveSyncPending) {
+        archiveSyncPending = false;
+        scheduleCloudArchiveSync();
+      }
+    }
+  }
 }
 async function restoreCloudArchive(expectedEpoch = accountSessionEpoch) {
   if (expectedEpoch !== accountSessionEpoch || !getGoogleCredential() || !activeAccountEmail) return;
   const account = activeAccountEmail;
+  archiveRestorePending = true;
   try {
     const data = await cloudStoreRequest('conversations', 'GET');
     if (expectedEpoch !== accountSessionEpoch || account !== activeAccountEmail || activeAccountEmail !== (googleAccountEmail || '').trim().toLowerCase()) return;
+    archiveReadFailed = false;
     const remote = Array.isArray(data?.conversations?.threads) ? data.conversations.threads : [];
     if (!remote.length) return;
     const localIds = new Set((state.threads || []).map(thread => thread.id));
     const restored = remote.filter(thread => thread && thread.id && !localIds.has(thread.id));
     if (!restored.length) return;
-    state.threads = [...state.threads, ...restored].slice(-40);
-    if (!state.activeThreadId || !state.threads.some(thread => thread.id === state.activeThreadId)) state.activeThreadId = state.threads.at(-1)?.id || null;
+    // The Worker limit applies to the upload only. Never evict local chats on restore.
+    state.threads = [...state.threads, ...restored];
+    if (!state.activeThreadId || !state.threads.some(thread => thread.id === state.activeThreadId)) state.activeThreadId = state.threads[0]?.id || null;
     if (threadStorageReady && threadDatabase) await writeThreadSnapshot(threadDatabase, state.threads);
     if (expectedEpoch !== accountSessionEpoch || account !== activeAccountEmail) return;
-    writeWorkspaceMetadata();
+    writeWorkspaceMetadata(false);
     renderSidebar();
     renderChat();
-    showToast('Synced saved conversations');
   } catch (error) {
+    if (expectedEpoch === accountSessionEpoch) archiveReadFailed = true;
     console.warn('ULTRON cloud archive restore failed:', error.message);
+  } finally {
+    if (expectedEpoch === accountSessionEpoch && account === activeAccountEmail) {
+      archiveRestorePending = false;
+      if (archiveSyncPending) {
+        archiveSyncPending = false;
+        scheduleCloudArchiveSync();
+      }
+    }
   }
 }
 
@@ -1809,6 +910,16 @@ function renderSkillList() {
   if (window.SkillEngineUI) window.SkillEngineUI.renderPanel();
 }
 
+function restoreWorkspacePreferences() {
+  applyTheme();
+  setComposerMode(state.composerMode || 'chat');
+  const search = document.getElementById('searchInput');
+  search.value = state.search || '';
+  search.style.display = search.value ? 'block' : 'none';
+  renderSkillList();
+  updateComposerAction();
+  window.dispatchEvent(new Event('ultron:workspace'));
+}
 function applyTheme() {
 document.documentElement.setAttribute('data-theme', state.theme);
 document.documentElement.setAttribute('data-personality', state.unhingedMode ? 'unhinged' : 'normal');
@@ -2910,14 +2021,7 @@ function retryFailedMessage(messageIndex) {
   }
   const input = document.getElementById('promptInput');
   input.value = failed.retryInput ?? thread.messages[userIndex].content ?? '';
-  if (failed.retryMode) {
-    currentComposerMode = failed.retryMode;
-    document.querySelectorAll('.mode-toggle-btn').forEach(button => {
-      const active = (button.dataset.mode || 'chat') === currentComposerMode;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-selected', active ? 'true' : 'false');
-    });
-  }
+  if (failed.retryMode) setComposerMode(failed.retryMode);
   thread.messages.splice(userIndex);
   saveState();
   renderSidebar();
@@ -2986,13 +2090,13 @@ function regenerateChatImage(messageIndex) {
   const thread = currentThread();
   const imageMessage = thread && thread.messages[messageIndex];
   if (!imageMessage || !imageMessage.imagePrompt) return;
-  let userIndex = messageIndex - 1;
-  while (userIndex >= 0 && thread.messages[userIndex].role !== 'user') userIndex--;
-  if (userIndex < 0) return;
-  const prompt = imageMessage.imagePrompt;
-  thread.messages.splice(userIndex);
-  saveState(); renderSidebar(); renderChat();
-  document.getElementById('promptInput').value = prompt;
+  const input = document.getElementById('promptInput');
+  if (input.value.trim() || selectedAttachments.length) {
+    showToast('Finish your draft before regenerating an image.');
+    return;
+  }
+  // Append a new turn so a failed regeneration cannot erase the original or later work.
+  input.value = imageMessage.imagePrompt;
   updateComposerAction();
   handleSend();
 }
@@ -3001,8 +2105,9 @@ function renderChat() {
 const container = document.getElementById('chatContainer');
 const thread = state.threads.find(t => t.id === state.activeThreadId);
 const existingWaitRoom = container.querySelector('.ultron-wait-room');
+const waiting = activeRequest && activeRequest.threadId === thread?.id && !activeRequest.reply && !thread?.locked;
 container.innerHTML = '';
-if (existingWaitRoom && (!activeRequest || existingWaitRoom.dataset.threadId !== thread?.id)) existingWaitRoom.__snakeCleanup?.();
+if (existingWaitRoom && (!waiting || existingWaitRoom.dataset.threadId !== thread?.id)) existingWaitRoom.__snakeCleanup?.();
 document.getElementById('workingChatName').textContent = thread ? thread.title : 'New Conversation';
 if (thread && thread.locked) {
   container.innerHTML = '<div class="hero-empty locked-chat-hero"><div class="locked-chat-badge" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 4.5 5.5v6c0 4.8 3.2 8.7 7.5 10 4.3-1.3 7.5-5.2 7.5-10v-6Z"/><rect x="9" y="11" width="6" height="4.5" rx="1"/><path d="M10.2 11V9.5a1.8 1.8 0 0 1 3.6 0V11"/></svg></div><h2 class="hero-greeting">Chat locked</h2><p class="hero-sub">Enter the password to view or continue this conversation.</p><button type="button" class="settings-save-btn unlock-chat-btn">Unlock chat</button></div>';
@@ -3013,21 +2118,28 @@ if (!thread || thread.messages.length === 0 || (thread.messages.length === 1 && 
 container.innerHTML = `
 <div class="hero-empty">
 <div class="hero-mark" aria-hidden="true"><svg viewBox="280 350 520 315"><path fill="currentColor" fill-rule="evenodd" d="M299 655 476 656 537 577 597 656 780 656 610 444 539 362Z M517 553 504 570 458 619 369 618 468 502Z M563 552 608 499 710 621 618 622Z M536 427 581 472 539 521 499 470Z"/></svg></div>
-<h1 class="hero-greeting">New conversation</h1>
-${!state.introSeen ? '<section class="ultron-intro-card" aria-labelledby="ultronIntroTitle"><span class="ultron-intro-kicker">YOUR AI WORKSPACE</span><h2 id="ultronIntroTitle">Welcome to ULTRON</h2><p>A focused workspace for chat, research, coding, and creative work.</p><p>Choose a mode below or type your own request to get started.</p><div class="ultron-intro-actions"><button class="ultron-intro-enter" type="button">Start chatting</button><button class="ultron-intro-skip" type="button">Skip intro</button></div></section>' : ''}
-<div class="engine-readout" id="engineReadout"><span class="engine-dot" aria-hidden="true"></span><span class="engine-state"></span><span class="engine-chain"></span></div>
+<h1 class="hero-greeting">How can I help<span id="greetingName"></span>?</h1>
+<p class="hero-sub">Start with a suggestion or write your own prompt.</p>
 <div class="quick-actions ultron-starter-grid" aria-label="Suggested starting points">
-<button class="quick-action starter-tile" type="button" data-starter="write" data-prompt="Help me write or edit something. Ask me for the text or details you need."><span class="starter-icon starter-write"><svg viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/></svg></span><span class="starter-copy"><strong>Write or edit</strong><small>Draft, rewrite and polish</small></span></button>
-<button class="quick-action starter-tile" type="button" data-starter="code" data-prompt="Help me build or debug code. Ask for the language, code and error details if needed."><span class="starter-icon starter-code"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-11-2 14"/></svg></span><span class="starter-copy"><strong>Code &amp; debug</strong><small>Build, fix and explain</small></span></button>
-<button class="quick-action starter-tile" type="button" data-starter="research" data-prompt="Research this topic using current web sources. Compare reliable sources, cite them, and summarize the key findings."><span class="starter-icon starter-research"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span><span class="starter-copy"><strong>Deep research</strong><small>Explore current information</small></span></button>
-<button class="quick-action starter-tile" type="button" data-starter="brainstorm" data-prompt="Help me brainstorm creative ideas. Give me distinct directions with practical pros and cons."><span class="starter-icon starter-brainstorm"><svg viewBox="0 0 24 24"><path d="M9 18h6m-5 4h4m-4-8a5 5 0 1 1 4 0c-.8.6-1 1.3-1 2h-2c0-.7-.2-1.4-1-2Z"/></svg></span><span class="starter-copy"><strong>Brainstorm</strong><small>Explore fresh directions</small></span></button>
+<button class="quick-action starter-tile" type="button" data-starter="write" data-prompt="Help me write or edit something. Ask me for the text or details you need."><span class="starter-icon starter-write"><svg viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/></svg></span><span class="starter-copy"><strong>Write or edit</strong><small>Polish a draft</small></span></button>
+<button class="quick-action starter-tile" type="button" data-starter="code" data-prompt="Help me build or debug code. Ask for the language, code and error details if needed."><span class="starter-icon starter-code"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-11-2 14"/></svg></span><span class="starter-copy"><strong>Code &amp; debug</strong><small>Build or fix code</small></span></button>
+<button class="quick-action starter-tile" type="button" data-starter="research" data-prompt="Research this topic using current web sources. Compare reliable sources, cite them, and summarize the key findings."><span class="starter-icon starter-research"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span><span class="starter-copy"><strong>Deep research</strong><small>Find sources</small></span></button>
+<button class="quick-action starter-tile" type="button" data-starter="brainstorm" data-prompt="Help me brainstorm creative ideas. Give me distinct directions with practical pros and cons."><span class="starter-icon starter-brainstorm"><svg viewBox="0 0 24 24"><path d="M9 18h6m-5 4h4m-4-8a5 5 0 1 1 4 0c-.8.6-1 1.3-1 2h-2c0-.7-.2-1.4-1-2Z"/></svg></span><span class="starter-copy"><strong>Brainstorm</strong><small>Explore ideas</small></span></button>
 </div></div>`;
-container.querySelectorAll('.quick-action').forEach(action => action.addEventListener('click', () => {document.getElementById('promptInput').value=action.dataset.prompt;document.getElementById('promptInput').focus();updateComposerAction();}));
-container.querySelectorAll('.ultron-intro-enter,.ultron-intro-skip').forEach(button=>button.addEventListener('click',()=>{state.introSeen=true;saveState();renderChat();}));
-const readout=document.getElementById('engineReadout');if(readout){const raw=(document.getElementById('engineStatus')||{}).textContent||'';const sel=document.getElementById('modelSelect');const offline=!!sel&&sel.value==='offline-synth';readout.dataset.state=(!offline&&/ready/i.test(raw))?'ready':'idle';readout.querySelector('.engine-state').textContent=offline?'Offline sandbox':(raw.replace(/^Engine:\s*/,'')||'Worker status unknown');readout.querySelector('.engine-chain').textContent=offline?'':'Automatic provider routing';}
+const greeting = document.getElementById('greetingName');
+if (greeting && typeof googleAccountName === 'string' && googleAccountName.trim()) {
+  greeting.textContent = ', ' + googleAccountName.trim().slice(0, 32);
+}
+container.querySelectorAll('.quick-action').forEach(action => action.addEventListener('click', () => {
+  const prompt = document.getElementById('promptInput');
+  if (action.dataset.starter === 'research') setComposerMode('research');
+  else if (currentComposerMode === 'research') setComposerMode('chat');
+  if (!prompt.value.trim()) prompt.value = action.dataset.prompt + ' ';
+  prompt.focus();
+  prompt.dispatchEvent(new Event('input', { bubbles: true }));
+}));
 return;
 }
-const lastMessage=thread.messages[thread.messages.length-1];
 thread.messages.forEach((m, messageIndex) => {
 const row = document.createElement('div');
 row.className = 'msg-row';
@@ -3035,10 +2147,11 @@ if (m.role === 'user') {
 const skillTags = Array.isArray(m.skills) && m.skills.length
   ? '<div class="msg-skills">' + m.skills.map(skill => '<span class="msg-skill-tag">/' + String(skill).replace(/[^a-z0-9_-]/gi, '') + '</span>').join('') + '</div>'
   : '';
-row.innerHTML = `<div class="msg-user">${m.content.replace(/</g, '&lt;')}${skillTags}</div>`;
+row.innerHTML = `<div class="msg-user">${String(m.content ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}${skillTags}</div>`;
 } else {
 const assistantEl = document.createElement('div');
 assistantEl.className = 'msg-assistant';
+if (activeRequest?.reply === m) assistantEl.classList.add('streaming-reply');
 assistantEl.innerHTML = formatMarkdown(m.content);
 const msgArtifact = resolveMessageArtifact(m);
 if (m.hasArtifact || msgArtifact) {
@@ -3062,7 +2175,7 @@ if (m.imageDataUrl) {
   controls.append(download, regenerate); panel.append(image, controls); row.querySelector('.msg-assistant').appendChild(panel);
 }
 }
-if (m.role !== 'user' && (String(m.content || '').trim() || m.isError)) {
+if (m.role !== 'user' && activeRequest?.reply !== m && (String(m.content || '').trim() || m.isError)) {
 const actions = document.createElement('div');
 actions.className = 'msg-actions';
 const icons={copy:'<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',good:'<svg viewBox="0 0 24 24"><path d="M7 10v10H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h3Zm0 0 5-7a3 3 0 0 1 2 3l-1 4h5a3 3 0 0 1 3 4l-2 6a3 3 0 0 1-3 2H7"/></svg>',bad:'<svg viewBox="0 0 24 24"><path d="M7 14V4H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h3Zm0 0 5 7a3 3 0 0 0 2-3l-1-4h5a3 3 0 0 0 3-4l-2-6a3 3 0 0 0-3-2H7"/></svg>',speak:'<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a5 5 0 0 1 0 6M18 6a9 9 0 0 1 0 12"/></svg>',share:'<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg>',retry:'<svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg>'};
@@ -3080,7 +2193,7 @@ row.appendChild(actions);
 }
 container.appendChild(row);
 });
-if (activeRequest && thread) {
+if (waiting && thread) {
   let wait = existingWaitRoom && existingWaitRoom.dataset.threadId === thread.id ? existingWaitRoom : null;
   if (!wait) {
     wait = document.createElement('section');
@@ -3293,6 +2406,8 @@ const restored = {
 ...structuredClone(defaultState),
 ...saved,
 workerUrl: safeWorkerUrl,
+theme: saved.theme === 'light' ? 'light' : 'dark',
+model: ['reasoning', 'fast'].includes(saved.model) ? saved.model : 'auto',
 projects: safeProjects,
 threads: Array.isArray(saved.threads) ? saved.threads : (saved.threadStorageVersion === THREAD_DB_VERSION ? [] : structuredClone(defaultState.threads)),
 artifacts: safeArtifacts,
@@ -3311,7 +2426,6 @@ state = structuredClone(defaultState);
 if (state.systemPrompt === 'You are OpenClaude, a helpful, concise, open-source AI assistant.') {
   state.systemPrompt = 'You are ULTRON, a helpful, concise AI assistant.';
 }
-const requestedChat=(location.hash.match(/(?:^#|&)chat=([^&]+)/)||[])[1]; if(requestedChat){const target=state.threads.find(t=>t.id===decodeURIComponent(requestedChat));if(target)state.activeThreadId=target.id;}
 // Which model answered the latest reply. The Worker reports it in the X-ULTRON-Model header
 // and in every streamed chunk, so the label stays right even if a proxy strips the header.
 let lastReplyModel = '';
@@ -3690,7 +2804,7 @@ function renderDeviceStatus(message, isError) {
   const el = document.getElementById('deviceStatus');
   if (!el) return;
   el.textContent = message;
-  el.style.color = isError ? '#d97757' : 'var(--text-muted)';
+  el.style.color = isError ? 'var(--accent-ink)' : 'var(--text-muted)';
   el.dataset.state = isError ? 'error' : 'ok';
 }
 
@@ -3929,8 +3043,11 @@ if (prompt.startsWith('/')) {
     else if (command === 'clear') {
       const active = currentThread(); if(active){active.messages=[];active.title='New Conversation';saveState();renderSidebar();renderChat();}
       input.value='';updateComposerAction();return;
-    } else if (command === 'settings') { input.value='';updateComposerAction();document.getElementById('settingsModal').classList.add('open');return; }
-    else if (command === 'skills') { input.value='';updateComposerAction();document.getElementById('settingsModal').classList.add('open');document.getElementById('skillList')?.scrollIntoView({behavior:'smooth',block:'center'});return; }
+    } else if (command === 'settings' || command === 'skills') {
+      input.value = ''; updateComposerAction();
+      openSettingsModal(command === 'skills' ? 'skills' : 'general');
+      return;
+    }
     else if (command === 'model') {
       const select=document.getElementById('modelSelect');
       if(argText){const option=[...select.options].find(o=>o.value.toLowerCase()===argText.toLowerCase()||o.textContent.toLowerCase()===argText.toLowerCase());if(option){select.value=option.value;state.model=option.value;saveState();showLocalCommandReply('Model changed to **'+option.textContent+'**.');}else showLocalCommandReply('Unknown model. Choose one from the model selector.');}
@@ -3966,7 +3083,11 @@ if (thread && thread.locked) {
   showToast('Unlock this chat before sending messages.');
   return;
 }
-if (thread.messages.length === 0) thread.title = prompt.slice(0, 34);
+if (thread.messages.length === 1 && thread.messages[0].role === 'assistant' &&
+    String(thread.messages[0].content || '').startsWith('Welcome to **ULTRON**.')) {
+  thread.messages = [];
+}
+if (thread.messages.length === 0) thread.title = prompt.slice(0, 48) || attachments[0]?.name || 'New conversation';
 const attachmentNames = attachments.map(file => file.name);
 const savedPrompt = prompt || 'Please review the attached file(s).';
 const activation = window.SkillEngineUI.activateForTurn({ message: prompt, explicitSkills });
@@ -3979,7 +3100,7 @@ selectedAttachments = [];
 updateComposerAction();
 renderAttachmentPreview();
 renderSidebar();
-renderChat();
+saveState();
 const model = document.getElementById('modelSelect').value;
 const statusEl = document.getElementById('engineStatus');
 let replyText = '';
@@ -3993,10 +3114,23 @@ let artifactPreviewTimer = null;
 let stopped = false;
 let isError = false;
 const requestController = new AbortController();
+requestController.threadId = thread.id;
 activeRequest = requestController;
+let streamingFrame = 0;
+function updateStreamingReply() {
+  streamingFrame = 0;
+  if (activeRequest !== requestController || state.activeThreadId !== thread.id || thread.locked) return;
+  const target = document.querySelector('#chatContainer .streaming-reply');
+  if (!target) { renderChat(); return; }
+  // Only replace the unfinished reply. Keep previous code, selections and scroll position intact.
+  const scroll = document.getElementById('chatScroll');
+  const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64;
+  target.innerHTML = formatMarkdown(streamingAssistant.content);
+  if (atBottom) scroll.scrollTop = scroll.scrollHeight;
+}
 renderChat();
 updateComposerAction();
-sendBtn.textContent = '■'; sendBtn.title = 'Stop generation'; sendBtn.setAttribute('aria-label','Stop generation');
+sendBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>'; sendBtn.title = 'Stop generation'; sendBtn.setAttribute('aria-label','Stop generation');
 statusEl.textContent = `Connecting to ${model}…`;
 try {
 if (model === 'cloudflare-worker') {
@@ -4057,6 +3191,7 @@ replyText = partial;
 if (!streamingAssistant) {
   streamingAssistant = { role: 'assistant', content: partial, hasArtifact: false };
   thread.messages.push(streamingAssistant);
+  requestController.reply = streamingAssistant;
 } else streamingAssistant.content = partial;
 // Model identity stays internal; never display it in the chat UI.
 const artifact = extractArtifactFromReply(partial);
@@ -4068,13 +3203,13 @@ if (artifact) {
   streamingAssistant.artifact = storedArtifact;
   latestArtifactPreview = storedArtifact;
   state.activeArtifact = storedArtifact;
-  if (!artifactOpened && state.activeThreadId === thread.id) {
+  if (!artifactOpened && state.activeThreadId === thread.id && !thread.locked) {
     openArtifactPane(storedArtifact);
     artifactOpened = true;
   } else if (artifactOpened) {
     clearTimeout(artifactPreviewTimer);
     artifactPreviewTimer = setTimeout(() => {
-      if (sendEpoch !== accountSessionEpoch || state.activeThreadId !== thread.id || !latestArtifactPreview) return;
+      if (sendEpoch !== accountSessionEpoch || state.activeThreadId !== thread.id || thread.locked || !latestArtifactPreview) return;
       document.getElementById('artifactTitle').textContent = latestArtifactPreview.title;
       document.getElementById('artifactFrame').srcdoc = latestArtifactPreview.code;
       document.getElementById('artifactCode').textContent = latestArtifactPreview.code;
@@ -4082,7 +3217,7 @@ if (artifact) {
   }
 }
 saveState();
-if (state.activeThreadId === thread.id) renderChat();
+if (!streamingFrame) streamingFrame = requestAnimationFrame(updateStreamingReply);
 }, toolSession, activation.manifest);
 if (replyText && typeof replyText === 'object' && replyText.kind === 'generated-image') {
   generatedImageDataUrl = await imageBlobToDataUrl(replyText.blob);
@@ -4123,21 +3258,22 @@ const isSubstantialTask = prompt.length >= 350 || (prompt.length >= 160 && /\b(b
 if (accountOrLimitFailure || actionableInputFailure || error?.code || /Composio|phone action|device tools/i.test(failureText)) {
   replyText = failureText || "**Couldn't complete the request**\n\nPlease check your sign-in, usage limit, or request details and try again.";
 } else if (isSubstantialTask) {
-  replyText = 'Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk 😭';
+  replyText = state.unhingedMode ? 'Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk 😭' : 'This request could not be completed. Try again or split it into smaller steps.';
 } else {
   replyText = error && error.timeout
-    ? `I don't know the answer bro\njust google it 🫩\n\nmy creator will fix this problem\n( that's what he said )`
+    ? 'The request timed out. Check your connection and tap Retry.'
     : `**Couldn't get a reply**\n\n${failureText || 'Something went wrong while contacting the selected provider.'}\n\nSend your message again to retry, or open Settings to check the Worker URL.`;
 }
 if (sendEpoch === accountSessionEpoch) statusEl.textContent = 'Engine: Connection failed';
 }
 } finally {
 clearTimeout(artifactPreviewTimer);
+if (streamingFrame) cancelAnimationFrame(streamingFrame);
 if (activeRequest === requestController) activeRequest = null;
 updateComposerAction();
 if (!activeRequest) {
   sendBtn.disabled = false;
-  sendBtn.textContent = '↑'; sendBtn.title = 'Send message'; sendBtn.setAttribute('aria-label','Send message');
+  sendBtn.innerHTML = sendIcon; sendBtn.title = 'Send message'; sendBtn.setAttribute('aria-label','Send message');
 }
 }
 if (sendEpoch !== accountSessionEpoch) return;
@@ -4169,8 +3305,14 @@ if (isError) {
 }
 if (!statusEl.textContent.includes('failed')) statusEl.textContent = 'Engine: Ready';
 saveState();
-renderChat();
-if (generatedArtifact) openArtifactPane(generatedArtifact);
+if (state.activeThreadId === thread.id) {
+  const scroll = document.getElementById('chatScroll');
+  const previousTop = scroll.scrollTop;
+  const keepPosition = streamingAssistant && scroll.scrollHeight - previousTop - scroll.clientHeight > 64;
+  renderChat();
+  if (keepPosition) scroll.scrollTop = previousTop;
+  if (generatedArtifact && !thread.locked) openArtifactPane(generatedArtifact);
+}
 }
 
 function currentThread(){return state.threads.find(t=>t.id===state.activeThreadId);}
@@ -4193,6 +3335,9 @@ document.addEventListener('click',e=>{if(!e.target.closest('#chatOptionsMenu')&&
 // Mobile history control opens the existing conversation drawer.
 
 function updateComposerAction() {
+  const prompt = document.getElementById('promptInput');
+  prompt.style.height = 'auto';
+  prompt.style.height = prompt.scrollHeight + 'px';
   if (window.SkillEngineUI) window.SkillEngineUI.scheduleStrip();
 }
 document.getElementById('promptInput').addEventListener('input', () => { updateComposerAction(); slashSelection=0; renderSlashMenu(); });
@@ -4202,6 +3347,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#slashCommandMenu')&
 document.getElementById('newChatBtn').addEventListener('click', createNewThread);
 document.getElementById('mobileNewChatBtn').addEventListener('click', createNewThread);
 document.getElementById('topProfileBtn').addEventListener('click', () => document.getElementById('openSettingsBtn').click());
+const sendIcon = document.getElementById('sendBtn').innerHTML;
 document.getElementById('sendBtn').addEventListener('click', handleSend);
 
 currentComposerMode = 'chat';
@@ -4243,14 +3389,17 @@ function closeDrawer() {
   closeChatMenu();
   document.getElementById('sidebar').classList.remove('open');
   drawerBackdrop.classList.remove('open');
+  document.getElementById('openSidebarBtn')?.setAttribute('aria-expanded', 'false');
 }
 document.getElementById('openSidebarBtn').addEventListener('click', () => {
   document.getElementById('sidebar').classList.add('open');
   drawerBackdrop.classList.add('open');
+  document.getElementById('openSidebarBtn').setAttribute('aria-expanded', 'true');
 });
 document.getElementById('mobileHistoryBtn').addEventListener('click', () => {
   document.getElementById('sidebar').classList.add('open');
   drawerBackdrop.classList.add('open');
+  document.getElementById('openSidebarBtn').setAttribute('aria-expanded', 'true');
 });
 document.getElementById('closeSidebarBtn').addEventListener('click', closeDrawer);
 drawerBackdrop.addEventListener('click', closeDrawer);
@@ -4275,18 +3424,46 @@ document.getElementById('artifactCode').style.display = 'block';
 document.getElementById('tabCodeBtn').classList.add('active');
 document.getElementById('tabPreviewBtn').classList.remove('active');
 });
-document.getElementById('openSettingsBtn').addEventListener('click', () => {
-document.getElementById('workerUrlInput').value = state.workerUrl;
-document.getElementById('sysPromptInput').value = state.systemPrompt;
-const personalityToggle = document.getElementById('unhingedModeToggle');
-if (personalityToggle) personalityToggle.checked = Boolean(state.unhingedMode);
-const personalityStatus = document.getElementById('personalityModeStatus');
-if (personalityStatus) personalityStatus.textContent = state.unhingedMode ? 'UNHINGED MODE ACTIVE' : 'NORMAL MODE';
-renderSkillList();
-document.getElementById('settingsModal').classList.add('open');
+let settingsReturnFocus = null;
+function showSettingsPanel(name) {
+  if (name === 'connections' && !connectedAppsAvailable) name = 'general';
+  document.querySelectorAll('.settings-nav [data-panel]').forEach(button => {
+    const selected = button.dataset.panel === name;
+    button.setAttribute('aria-pressed', String(selected));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+  });
+  document.querySelector('.settings-content').scrollTop = 0;
+  if (name !== 'connections') document.getElementById('deviceTokenInput').value = '';
+  if (name === 'skills') renderSkillList();
+}
+function openSettingsModal(name = 'general') {
+  settingsReturnFocus = document.getElementById('sidebar').classList.contains('open')
+    ? document.getElementById('openSidebarBtn') : document.activeElement;
+  closeDrawer();
+  document.getElementById('workerUrlInput').value = state.workerUrl;
+  document.getElementById('sysPromptInput').value = state.systemPrompt;
+  document.getElementById('unhingedModeToggle').checked = Boolean(state.unhingedMode);
+  document.getElementById('personalityModeStatus').textContent = state.unhingedMode ? 'UNHINGED MODE ACTIVE' : 'NORMAL MODE';
+  showSettingsPanel(name);
+  document.querySelector('.app-shell').inert = true;
+  document.getElementById('settingsModal').classList.add('open');
+  document.getElementById('settingsCloseBtn').focus();
+}
+function closeSettingsModal() {
+  const modal = document.getElementById('settingsModal');
+  document.getElementById('deviceTokenInput').value = '';
+  if (!modal.classList.contains('open')) return;
+  modal.classList.remove('open');
+  document.querySelector('.app-shell').inert = false;
+  settingsReturnFocus?.focus();
+  settingsReturnFocus = null;
+}
+document.querySelectorAll('.settings-nav [data-panel]').forEach(button => {
+  button.addEventListener('click', () => showSettingsPanel(button.dataset.panel));
 });
+document.getElementById('openSettingsBtn').addEventListener('click', () => openSettingsModal());
 document.getElementById('settingsModal').addEventListener('click', e => {
-if (e.target.id === 'settingsModal') e.currentTarget.classList.remove('open');
+  if (e.target === e.currentTarget) closeSettingsModal();
 });
 document.addEventListener('keydown', e => {
 if (e.key === 'Escape') {
@@ -4301,9 +3478,11 @@ if (e.key === 'Escape') {
     return;
   }
   closeChatMenu();
-  document.getElementById('settingsModal').classList.remove('open');
-  document.getElementById('sidebar').classList.remove('open');
-  drawerBackdrop?.classList.remove('open');
+  if (document.getElementById('settingsModal').classList.contains('open')) {
+    closeSettingsModal();
+    return;
+  }
+  closeDrawer();
   document.getElementById('artifactPane').classList.remove('open');
 }
 });
@@ -4335,7 +3514,6 @@ document.getElementById('deviceDisconnectBtn').addEventListener('click', disconn
 window.addEventListener('pagehide', () => { disconnectDeviceAgent(); });
 document.getElementById('checkConnectorsBtn').addEventListener('click', checkConnectorStatus);
 document.getElementById('googleSignOutBtn').addEventListener('click', async () => {
-  if (threadSaveTimer) { clearTimeout(threadSaveTimer); threadSaveTimer = null; }
   if (threadStorageReady) flushThreadSave();
   await threadWriteQueue;
   clearAccountTransientRuntime();
@@ -4359,7 +3537,6 @@ document.getElementById('googleSignOutBtn').addEventListener('click', async () =
   document.getElementById('googleAccountLabel').textContent = 'Not signed in';
   showGoogleLogin('You have signed out.');
 });
-function closeSettingsModal(){document.getElementById('settingsModal').classList.remove('open');}
 document.getElementById('settingsCloseBtn').addEventListener('click',closeSettingsModal);
 document.getElementById('unhingedModeToggle').addEventListener('change', event => {
   state.unhingedMode = event.target.checked;
@@ -4374,6 +3551,9 @@ document.getElementById('saveSettingsBtn').addEventListener('click', () => {
   try {
     validatedWorkerUrl = normalizeWorkerUrl(rawWorkerUrl);
   } catch (error) {
+    showSettingsPanel('general');
+    document.querySelector('.connection-settings').open = true;
+    document.getElementById('workerUrlInput').focus();
     showToast(error.message || 'Invalid Worker URL.');
     return;
   }
@@ -4398,8 +3578,9 @@ document.getElementById('exportDataBtn').addEventListener('click', () => {
 const blob = new Blob([JSON.stringify({ ...state, accessToken: undefined }, null, 2)], { type: 'application/json' });
 const a = document.createElement('a');
 a.href = URL.createObjectURL(blob);
-a.download = 'openclaude-backup.json';
+a.download = 'ultron-backup.json';
 a.click();
+setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 });
 // Native Android widget links select a public UI mode, never a prompt, tool, or credential.
 let widgetWorkspaceEpoch = null;
@@ -4435,7 +3616,7 @@ function onWidgetWorkspaceActivated(epoch) {
 }
 window.addEventListener('hashchange', consumeWidgetLaunch);
 document.getElementById('providerBadge').textContent = 'Worker';
-document.getElementById('engineStatus').textContent = 'Engine: Cloudflare Worker Ready';
+document.getElementById('engineStatus').textContent = '';
 applyTheme();
 if (!restoreGoogleSessionUI()) showGoogleLogin();
 initializeGoogleSignIn();
@@ -4464,15 +3645,13 @@ renderSkillList();
     pro: { name: "ULTRON Pro", description: "Deeper reasoning", model: "reasoning" },
     flash: { name: "ULTRON Flash", description: "Fast responses", model: "fast" }
   };
-  let activeTier = "one";
   const trigger = document.getElementById("ultronTierTrigger");
   const popover = document.getElementById("ultronTierPopover");
   const closeTierMenu = () => { if (popover) popover.hidden = true; if (trigger) trigger.setAttribute("aria-expanded","false"); };
-  const chooseTier = (key) => {
+  const chooseTier = (key, announce = true) => {
     const tier = tiers[key];
     if (!tier) return;
-    activeTier = key;
-    if (typeof state !== "undefined") { state.model = tier.model; if (typeof saveState === "function") saveState(); }
+    if (announce) { state.model = tier.model; saveState(); }
     const name = document.getElementById("ultronTierName");
     const desc = document.getElementById("ultronTierDescription");
     if (name) name.textContent = tier.name;
@@ -4483,7 +3662,7 @@ renderSkillList();
       button.setAttribute("aria-pressed", String(active));
     });
     closeTierMenu();
-    if (typeof showToast === "function") showToast("Switched to " + tier.name);
+    if (announce) showToast("Switched to " + tier.name);
   };
   if (trigger && popover) {
     trigger.addEventListener("click", () => {
@@ -4497,48 +3676,14 @@ renderSkillList();
     });
     document.addEventListener("keydown", event => { if (event.key === "Escape") closeTierMenu(); });
   }
-  const prompt = document.getElementById("promptInput");
-  document.querySelectorAll(".starter-tile").forEach(button => button.addEventListener("click", () => {
-    if (!prompt) return;
-    prompt.value = button.dataset.prompt || "";
-    if (button.dataset.starter === "research" && !webSearchEnabled) document.getElementById("webSearchToggle")?.click();
-    prompt.focus();
-    prompt.dispatchEvent(new Event("input", { bubbles: true }));
-    if (typeof updateComposerAction === "function") updateComposerAction();
-  }));
-  // Restore the selected tier from persisted model preference without overwriting Offline Sandbox.
-  const savedModel = typeof state !== "undefined" ? state.model : "auto";
-  if (savedModel === "reasoning") chooseTier("pro");
-  else if (savedModel === "fast") chooseTier("flash");
-  else chooseTier("one");
-  // The provider chain is real; do not show invented latency or uptime figures.
-  const readout = document.getElementById("engineReadout");
-  if (readout) {
-    const chain = readout.querySelector(".engine-chain");
-    if (chain) chain.textContent = "Gemini → Groq → Cloudflare AI";
-  }
+  const restoreTier = () => chooseTier(state.model === 'reasoning' ? 'pro' : state.model === 'fast' ? 'flash' : 'one', false);
+  window.addEventListener('ultron:workspace', restoreTier);
+  restoreTier();
 })();
 </script>
 
-<script defer src="./ultron-particles.js?v=particles-1"></script>
+<script defer src="./ultron-particles.js?v=2026.12.25.1"></script>
 
-<style id="ultron-compact-typography">
-html{font-size:14px!important}body{font-size:13px!important}
-.drawer-nav-item,.pinned-item{font-size:13px!important}.chats-section .thread-item,.pinned-chat-item,.drawer-chat-btn{font-size:12.5px!important}
-.drawer-section-label{font-size:10px!important}.model-selector,#modelSelect.model-selector,.working-chat-name{font-size:12px!important}
-.chat-options-menu button{font-size:12.5px!important}.composer-textarea{font-size:13px!important}.quick-action{font-size:12px!important}
-.starter-copy strong{font-size:11.5px!important}.starter-copy small{font-size:9.5px!important}.mode-toggle-btn{font-size:10.5px!important}
-.msg-assistant{font-size:.94rem!important;line-height:1.68!important}.msg-user{font-size:.9rem!important}
-</style>
-<style id="ultron-auth-visibility-fix">
-.auth-gate{background:rgba(0,0,0,.44)!important;backdrop-filter:blur(5px)!important}
-.auth-card{width:min(100%,380px)!important;padding:24px 22px!important;background:var(--bg-surface)!important;border-color:rgba(255,255,255,.14)!important}
-.auth-brand{margin-bottom:18px!important}.auth-card h1{font-size:clamp(1.3rem,4.4vw,1.6rem)!important;line-height:1.22!important}
-.auth-card p{font-size:.86rem!important;line-height:1.5!important;margin-bottom:16px!important}.google-signin-slot{min-height:48px!important;margin:8px auto 18px!important}
-#googleSignInButton:empty::before{content:"Loading Google sign-in…";display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:1px solid var(--border-hairline);border-radius:999px;color:var(--text-secondary);font:500 13px var(--font-sans)}
-.auth-privacy{font-size:.75rem!important}.auth-error{font-size:.75rem!important}
-@media(max-height:650px){.auth-gate{align-items:flex-start!important;overflow-y:auto!important;padding:18px 14px!important}.auth-card{margin:auto!important;padding:20px 18px!important}.auth-brand{margin-bottom:12px!important}.auth-card p{margin-bottom:12px!important}}
-</style>
 <style id="ultron-chat-context-menu-styles">
 .drawer-scroll [data-thread-id]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
 .drawer-scroll [data-thread-id].is-pressing{background:rgba(255,255,255,.08)!important;transform:scale(.985);transition:transform .14s ease,background-color .14s ease}

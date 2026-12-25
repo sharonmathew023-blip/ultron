@@ -11,17 +11,6 @@
   Object.assign(canvas.style,{position:'absolute',inset:'0',width:'100%',height:'100%',zIndex:'0',pointerEvents:'none',opacity:'0',transition:'opacity 650ms ease'});
   main.prepend(canvas);
 
-  const style=document.createElement('style');
-  style.textContent=`
-    .main-view{position:relative!important;isolation:isolate}
-    #ultronParticleField{z-index:0!important}
-    .main-view>.topbar,.main-view>.chat-scroll,.main-view>.composer-wrap{position:relative;z-index:1}
-    .main-view>.topbar,.main-view>.chat-scroll{background:transparent!important}
-    #chatContainer{position:relative;z-index:1}
-    @media(prefers-reduced-motion:reduce){#ultronParticleField{transition:none}}
-  `;
-  document.head.append(style);
-
   const ctx=canvas.getContext('2d',{alpha:true});
   if(!ctx)return;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -37,7 +26,7 @@
     dpr=Math.min(window.devicePixelRatio||1,1.5);
     canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
     ctx.setTransform(dpr,0,0,dpr,0,0);
-    const count=Math.min(115,Math.max(42,Math.round(w*h/10000)));
+    const count=Math.min(74,Math.max(26,Math.round(w*h/15500)));
     particles=Array.from({length:count},()=>({
       x:rand(0,w),y:rand(0,h),vx:rand(-.22,.22),vy:rand(-.22,.22),
       r:rand(.7,1.65),alpha:rand(.2,.52),phase:rand(0,6.28)
@@ -75,9 +64,11 @@
   main.addEventListener('pointerleave',()=>{pointer.x=pointer.y=-9999;pointer.down=false;pointer.speed=0;},{passive:true});
   window.addEventListener('resize',resize,{passive:true});
 
-  function draw(){
+  let lastDraw=0;
+  function draw(time){
     raf=0;if(!active||document.hidden)return;
-    frame++;ctx.clearRect(0,0,w,h);
+    if(time-lastDraw<32){raf=requestAnimationFrame(draw);return;}
+    lastDraw=time;frame++;ctx.clearRect(0,0,w,h);
     const linkDist=Math.min(145,w*.22);
     for(let i=0;i<particles.length;i++){
       const p=particles[i];
@@ -133,14 +124,17 @@
     if(!reduced)raf=requestAnimationFrame(draw);
   }
   function sync(){
-    const home=!!chat.querySelector('.hero-empty');active=home;
-    canvas.style.opacity=home?'1':'0';canvas.style.visibility=home?'visible':'hidden';
+    const home=!!chat.querySelector('.hero-empty:not(.locked-chat-hero)') &&
+      !document.querySelector('.app-shell').inert && !reduced;
+    active=home;
+    canvas.style.opacity=home?'.28':'0';canvas.style.visibility=home?'visible':'hidden';
     if(home&&!reduced&&!raf)raf=requestAnimationFrame(draw);
     if(!home&&raf){cancelAnimationFrame(raf);raf=0;ctx.clearRect(0,0,w,h);}
-    if(home&&reduced)draw();
+
   }
   resize();sync();
-  const observer=new MutationObserver(sync);observer.observe(chat,{childList:true,subtree:true});
+  const observer=new MutationObserver(sync);observer.observe(chat,{childList:true});
+  observer.observe(document.querySelector('.app-shell'), {attributes:true, attributeFilter:['inert']});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active&&!reduced&&!raf)raf=requestAnimationFrame(draw);});
   window.addEventListener('pagehide',()=>{observer.disconnect();if(raf)cancelAnimationFrame(raf);},{once:true});
 })();

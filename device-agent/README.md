@@ -28,7 +28,7 @@ Keep them out of shell history, chat and source control.
 
 On Windows with PowerShell, run these commands from the repository root.
 The prompt asks for the existing Worker verification secret. The generated
-token goes to your clipboard for **Settings → Phone control**. Clear the
+token goes to your clipboard for **Settings → Connections → Android phone**. Clear the
 clipboard after pasting the token.
 
 ```powershell
@@ -127,7 +127,7 @@ These tests use simulated ADB responses and need no USB phone.
 The browser calls this server directly. The Worker never connects to it: the local server
 makes an authenticated HTTPS verification request to the Worker, which verifies the
 complete signed action proof. Browser approval cannot substitute for that check. In the
-app, open Settings, then Phone control, paste the local agent token, and press Connect.
+app, open Settings → Connections → Android phone, paste the local agent token, and press Connect.
 The PowerShell console still requires typing `yes` for each action, and a turn runs at
 most three actions. See the main `README.md` for the full setup.
 
