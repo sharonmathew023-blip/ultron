@@ -1125,7 +1125,7 @@ async function deviceSetup({ handler, sub = DEVICE_SUB, email = "owner@example.c
     seen.bodies.push(JSON.parse(init.body));
     return handler(init);
   }});
-  const env = (extra = {}) => ({ GOOGLE_CLIENT_ID: CLIENT_ID, GEMINI_API_KEY: FAKE_KEY, ULTRON_OWNER_EMAIL: "owner@example.com", DEFAULT_MODEL: "model-a", ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET, ...(replayGuard ? { DEVICE_REPLAY_GUARD: replayGuard } : {}), ULTRON_USER_LIMITER: limiter, ULTRON_IP_LIMITER: limiter, ...extra });
+  const env = (extra = {}) => ({ GOOGLE_CLIENT_ID: CLIENT_ID, GEMINI_API_KEY: FAKE_KEY, ULTRON_OWNER_EMAIL: "owner@example.com", DEFAULT_MODEL: "model-a", ULTRON_DEVICE_SIGNING_SECRET: DEVICE_SECRET, ULTRON_DEVICE_AGENT_VERIFY_SECRET: "test-only-verification-secret-0123456789", ...(replayGuard ? { DEVICE_REPLAY_GUARD: replayGuard } : {}), ULTRON_USER_LIMITER: limiter, ULTRON_IP_LIMITER: limiter, ...extra });
   const post = (body, envVars = env()) => W.default.fetch(new Request("https://worker.test/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
@@ -1382,6 +1382,25 @@ test("device signing: a missing signing secret fails closed", async () => {
   const res = await t.post({ deviceTools: true, messages: userMessages }, t.env({ ULTRON_DEVICE_SIGNING_SECRET: undefined }));
   assert.equal(res.status, 503);
   assert.match((await res.json()).error.message, /ULTRON_DEVICE_SIGNING_SECRET/);
+  assert.equal(t.seen.bodies.length, 0);
+});
+
+test("device access and turns agree on required agent verification settings before Gemini runs", async () => {
+  const t = await deviceSetup({ handler: geminiParts([{ text: "ok" }]) });
+  const access = async env => {
+    const response = await W.default.fetch(new Request("https://worker.test/account/access", {
+      headers: { Authorization: "Bearer " + t.token },
+    }), env, { waitUntil() {} });
+    return response.json();
+  };
+  assert.deepEqual(await access(t.env()), { connectedAppsAvailable: true, deviceConfigured: true });
+  for (const secret of [undefined, "short", DEVICE_SECRET]) {
+    const env = t.env({ ULTRON_DEVICE_AGENT_VERIFY_SECRET: secret });
+    assert.deepEqual(await access(env), { connectedAppsAvailable: true, deviceConfigured: false });
+    const response = await t.post({ deviceTools: true, messages: userMessages }, env);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error.message, /ULTRON_DEVICE_AGENT_VERIFY_SECRET/);
+  }
   assert.equal(t.seen.bodies.length, 0);
 });
 
@@ -1781,4 +1800,256 @@ test("callGemini and fallback paths respect cancellation", async () => {
   const res = await W.callGemini(["model-a"], "{}", FAKE_KEY, W.makeHealth({}, { waitUntil() {} }), { signal: ac.signal });
   assert.equal(res.error.status, 499);
   assert.equal(fetchCount, 0);
+});
+
+async function setupConnector(onRpc, onModel, email = "owner@example.com") {
+  const env = {
+    GOOGLE_CLIENT_ID: CLIENT_ID, ULTRON_OWNER_EMAIL: "owner@example.com", GEMINI_API_KEY: FAKE_KEY,
+    COMPOSIO_API_KEY: "ck_sentinel_consumer_key", DEFAULT_MODEL: "model-a",
+    ULTRON_USER_LIMITER: { limit: async () => ({ success: true }) },
+    ULTRON_IP_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const { token } = await authSetup({ email, onFetch: async (url, init) => {
+    if (url.includes("generativelanguage.googleapis.com")) {
+      assert.doesNotMatch(init.body, /ck_sentinel_consumer_key/);
+      return Response.json({ candidates: [{ content: { role: "model", parts: onModel(JSON.parse(init.body)) } }] });
+    }
+    assert.equal(url, "https://connect.composio.dev/mcp");
+    assert.equal(init.headers["x-consumer-api-key"], env.COMPOSIO_API_KEY);
+    assert.equal(init.redirect, "error");
+    const rpc = JSON.parse(init.body);
+    if (rpc.method === "initialize") {
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18" } },
+        { headers: { "MCP-Session-Id": "transport-session" } });
+    }
+    assert.equal(init.headers["MCP-Protocol-Version"], "2025-06-18");
+    assert.equal(init.headers["MCP-Session-Id"], "transport-session");
+    if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result = onRpc(rpc);
+    return result instanceof Response ? result : Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+  } });
+  return (path, body) => W.default.fetch(new Request("https://worker.test" + path, {
+    method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  }), env, { waitUntil() {} });
+}
+
+test("MCP status uses list only and an inactive account id cannot suppress GitHub authorization", async () => {
+  const actions = [];
+  let status = "INACTIVE";
+  const send = await setupConnector(rpc => {
+    if (rpc.method === "tools/list") return { tools: [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: {
+      type: "object", properties: { toolkits: { type: "array", items: { $ref: "#/$defs/Connection" } } },
+      $defs: { Connection: { type: "object", properties: { name: { type: "string" }, action: { enum: ["list", "add"] } } } },
+    } }] };
+    assert.equal(rpc.params.name, "COMPOSIO_MANAGE_CONNECTIONS");
+    const [op] = rpc.params.arguments.toolkits;
+    assert.equal(op.name, "github_mcp");
+    actions.push(op.action);
+    const entry = op.action === "add"
+      ? { status: "initiated", connected_account_id: "pending", redirect_url: "https://connect.composio.dev/link/ln_test" }
+      : { accounts: [{ status, connected_account_id: "private-id" }] };
+    const data = { results: { github_mcp: entry }, summary: { active_connections: 0 }, message: "disconnected" };
+    return { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] };
+  });
+  assert.deepEqual(await (await send("/composio/status")).json(), { ok: true, connected: false });
+  const pending = await (await send("/composio/connect", { toolkit: "github" })).json();
+  assert.deepEqual(pending, { ok: true, connected: false, redirectUrl: "https://connect.composio.dev/link/ln_test" });
+  status = "ACTIVE";
+  assert.deepEqual(await (await send("/composio/connect", {})).json(), { ok: true, connected: true, redirectUrl: null });
+  assert.equal((await send("/composio/status?toolkit=other")).status, 400);
+  assert.deepEqual(actions, ["list", "list", "add", "list"]);
+});
+
+test("MCP handles paginated split SSE events, ignores unrelated ids and closes an open stream", { timeout: 3000 }, async () => {
+  let cancelled = false;
+  const send = await setupConnector(rpc => {
+    if (!rpc.params.cursor) return { tools: [{ name: "COMPOSIO_SEARCH_TOOLS" }], nextCursor: "next" };
+    assert.equal(rpc.params.cursor, "next");
+    const tools = ["COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MANAGE_CONNECTIONS"].map(name => ({ name }));
+    const stream = new ReadableStream({
+      start(controller) {
+        const bytes = new TextEncoder().encode(': ping\r\n\r\ndata: {"jsonrpc":"2.0","id":999,"result":{}}\n\n'
+          + 'event: message\r\ndata: {"jsonrpc":"2.0",\r\ndata: "id":' + rpc.id + ',"result":' + JSON.stringify({ tools }) + '}\r\n\r\n'
+          + 'data: {"jsonrpc":"2.0","method":"notifications/message"}\n\n');
+        for (let offset = 0; offset < bytes.length; offset += 7) controller.enqueue(bytes.slice(offset, offset + 7));
+      },
+      cancel() { cancelled = true; },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  });
+  const result = await send("/composio/session", {});
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).toolkits.length, 4);
+  assert.equal(cancelled, true);
+});
+
+test("MCP refuses mismatched JSON-RPC replies and keeps upstream failure details private", async () => {
+  let wrongId = true;
+  const send = await setupConnector(() => wrongId
+    ? Response.json({ jsonrpc: "2.0", id: 999, result: { structuredContent: { status: "active" } } })
+    : new Response("private failure detail", { status: 401 }));
+  assert.equal((await send("/composio/status")).status, 502);
+  wrongId = false;
+  const result = await send("/composio/status");
+  assert.equal(result.status, 502);
+  assert.doesNotMatch(await result.text(), /private failure detail/);
+});
+
+test("MCP reports JSON-RPC errors without forwarding private error details", async () => {
+  const send = await setupConnector(rpc => Response.json({
+    jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "private failure detail" },
+  }));
+  const result = await send("/composio/status");
+  assert.equal(result.status, 502);
+  const message = (await result.json()).error.message;
+  assert.ok(message.includes("tools/list") && message.includes("-32602"));
+  assert.doesNotMatch(message, /private failure detail/);
+});
+
+test("MCP search, schema lookup and GitHub read work with referenced schemas and grouped Gemini responses", async () => {
+  const slug = "GITHUB_MCP_LIST_BRANCHES";
+  const search = "COMPOSIO_SEARCH_TOOLS", schemas = "COMPOSIO_GET_TOOL_SCHEMAS", execute = "COMPOSIO_MULTI_EXECUTE_TOOL";
+  const object = properties => ({ type: "object", properties, additionalProperties: false, required: Object.keys(properties) });
+  const list = items => ({ type: "array", items });
+  const string = { type: "string" };
+  const query = object({ use_case: string });
+  const tools = [
+    { name: search, inputSchema: { ...object({ queries: list({ $ref: "#/$defs/Query" }), session: object({ generate_id: { type: "boolean" } }) }), $defs: { Query: query } } },
+    { name: schemas, inputSchema: object({ tool_slugs: list(string), session_id: string, include: list(string) }) },
+    { name: execute, inputSchema: object({ tools: list(object({ tool_slug: string, arguments: { type: "object", additionalProperties: true } })), session_id: string, sync_response_to_workbench: { type: "boolean" } }) },
+  ];
+  let round = 0;
+  const calls = [];
+  const send = await setupConnector(rpc => {
+    if (rpc.method === "tools/list") return { tools };
+    calls.push(rpc.params);
+    const name = rpc.params.name;
+    if (name === search) return { structuredContent: { data: { session: { id: "search-session" }, tool_schemas: { [slug]: {}, GITHUB_MCP_CREATE_ISSUE: {} } } } };
+    if (name === schemas) {
+      const input_schema = object({ owner: { type: "string", "x-mcp-header": "owner" }, repo: string });
+      return { structuredContent: { data: { tool_schemas: { [slug]: { input_schema } } } } };
+    }
+    return { structuredContent: { branches: ["main"] } };
+  }, body => {
+    round++;
+    if (round === 1) return [
+      { functionCall: { name: search, id: "search", args: { queries: [{ use_case: "list branches" }] } } },
+      { functionCall: { name: schemas, id: "schema", args: { tool_slugs: [slug] } } },
+    ];
+    if (round === 2) {
+      assert.deepEqual(body.contents.at(-1).parts.map(p => p.functionResponse.id), ["search", "schema"]);
+      assert.doesNotMatch(JSON.stringify(body.contents), /GITHUB_MCP_CREATE_ISSUE/);
+      return [{ functionCall: { name: execute, args: { tools: [{ tool_slug: slug, arguments: '{"owner":"example","repo":"demo"}' }] } } }];
+    }
+    return [{ text: "Found main" }];
+  });
+  const result = await send("/chat/completions", { enableTools: true, composioSessionId: "consumer-mcp", messages: userMessages });
+  assert.match(await result.text(), /Found main/);
+  assert.deepEqual(calls.map(call => call.name), [search, schemas, execute]);
+  assert.equal(calls[1].arguments.session_id, "search-session");
+  assert.deepEqual(calls[1].arguments.include, ["input_schema"]);
+  assert.deepEqual(calls[2].arguments, { session_id: "search-session", sync_response_to_workbench: false, tools: [{ tool_slug: slug, arguments: { owner: "example", repo: "demo" } }] });
+});
+
+test("a web-only skill cannot use MCP even with a saved GitHub connection", async () => {
+  let connections = 0;
+  const send = await setupConnector(() => { connections++; return { tools: [] }; }, body => {
+    assert.deepEqual(body.tools[0].functionDeclarations.map(d => d.name), ["OPEN_PUBLIC_WEBPAGE"]);
+    return [{ text: "Web only" }];
+  });
+  const res = await send("/chat/completions", { enableTools: true, composioSessionId: "consumer-mcp", skills: [{ name: "Web research", tools: ["web.read"] }], messages: userMessages });
+  assert.match(await res.text(), /Web only/);
+  assert.equal(connections, 0);
+});
+
+test("device integration: browser, loopback agent and Worker complete a signed three-action turn", async () => {
+  const { createDeviceAgent } = await import("./device-agent/agent.js");
+  const { probeAdbDevice } = await import("./device-agent/adb.js");
+  const { createWorkerVerifier } = await import("./device-agent/server.js");
+  const { runInNewContext } = await import("node:vm");
+  const prompts = [], commands = [], localCalls = [], rounds = [];
+  const steps = [
+    ["screenshot", {}],
+    ["tap", { x: 540, y: 1024 }],
+    ["swipe", { x1: 150, y1: 1200, x2: 150, y2: 700, durationMs: 250 }],
+  ];
+  let step = 0;
+  const t = await deviceSetup({ handler: () => {
+    if (step === steps.length) return geminiParts([{ text: "Finished" }])();
+    const [action, args] = steps[step++];
+    return geminiParts([{ functionCall: { name: "device_" + action, args, id: "call-" + step }, thoughtSignature: "bWV0YQ==" }])();
+  } });
+  const verificationKey = "test-verification-value-".repeat(2);
+  const env = t.env({ ULTRON_DEVICE_AGENT_VERIFY_SECRET: verificationKey });
+  const token = "agent-test-only-".repeat(3);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAABDgAAAlg", "base64");
+  const exec = async argv => {
+    commands.push(argv);
+    if (argv[0] === "devices") return { exitCode: 0, stdout: Buffer.from("DemoPhone\tdevice\n") };
+    return { exitCode: 0, stdout: argv.includes("exec-out") ? png : Buffer.alloc(0) };
+  };
+  const server = createDeviceAgent({
+    token, exec, probeDevice: target => probeAdbDevice(exec, target),
+    verifyAction: createWorkerVerifier(verificationKey, "https://worker.test", {
+      fetchImpl: async (url, init) => W.default.fetch(new Request(url, init), env, { waitUntil() {} }),
+    }),
+    approveAction: async ({ name, serial }) => { prompts.push([name, serial]); return true; },
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const browser = { URL, AbortController, crypto, setTimeout, clearTimeout, atob, fetch: (url, init) => {
+      localCalls.push(init.body || "");
+      return realFetch(url, init);
+    } };
+    runInNewContext(fs.readFileSync(path.join(here, "device-client.js"), "utf8"), browser);
+    const client = browser.ULTRONDeviceClient;
+    client.setAgentUrl("http://127.0.0.1:" + server.address().port);
+    client.setToken(token);
+    assert.equal((await client.health()).serial, "DemoPhone");
+    const result = await client.runDeviceLoop({
+      approve: async () => true,
+      sendRound: async context => {
+        rounds.push(context);
+        const response = await t.post({ messages: userMessages, deviceTools: true, web_search: true, ...context }, env);
+        const raw = await response.text();
+        assert.equal(response.status, 200, raw);
+        const frame = deviceFrame(raw);
+        return frame.ultron_device_request ? { kind: "device", request: frame.ultron_device_request }
+          : { kind: "text", text: frame.choices[0].delta.content };
+      },
+    });
+    assert.equal(result.text, "Finished");
+    assert.deepEqual(prompts, steps.map(([name]) => [name, "DemoPhone"]));
+    assert.equal(commands.length, 9);
+    for (const command of commands.filter(argv => argv[0] !== "devices")) assert.deepEqual(command.slice(0, 2), ["-s", "DemoPhone"]);
+    assert.equal(localCalls.filter(Boolean).length, 6);
+    assert.doesNotMatch(localCalls.join(""), /thoughtSignature|callId/);
+    assert.equal(JSON.stringify(rounds).includes(token), false);
+    assert.equal(rounds[1].deviceResult.screenWidth, 1080);
+    assert.equal(rounds[1].deviceResult.screenHeight, 2400);
+    assert.doesNotMatch(JSON.stringify(rounds.slice(2)), /pngBase64/);
+    const final = t.seen.bodies.at(-1);
+    assert.equal(final.tools, undefined);
+    assert.doesNotMatch(JSON.stringify(final), /inlineData/);
+    const parts = final.contents.flatMap(turn => turn.parts);
+    assert.deepEqual(parts.filter(p => p.functionCall).map(p => p.thoughtSignature), steps.map(() => "bWV0YQ=="));
+    assert.deepEqual(parts.filter(p => p.functionResponse).map(p => p.functionResponse.id), ["call-1", "call-2", "call-3"]);
+  } finally {
+    await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+  }
+});
+
+test("public health identifies the UI release without exposing connector settings or credentials", async () => {
+  const page = fs.readFileSync(path.join(here, "index.html"), "utf8");
+  const release = page.match(/<meta name="ultron-release" content="([^"]+)"/)?.[1];
+  assert.ok(release);
+  const env = { GEMINI_API_KEY: "sentinel-key", COMPOSIO_API_KEY: "sentinel-connector", ULTRON_OWNER_EMAIL: "owner@example.test" };
+  const response = await W.default.fetch(new Request("https://worker.test/health"), env, { waitUntil() {} });
+  assert.equal(response.status, 200);
+  const info = await response.json();
+  assert.equal(info.ok, true);
+  assert.equal(info.release, release);
+  assert.equal(info.hasKey, true);
+  for (const value of Object.values(env)) assert.ok(!JSON.stringify(info).includes(value));
 });

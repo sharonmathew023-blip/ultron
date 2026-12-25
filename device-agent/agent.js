@@ -133,8 +133,8 @@ function readBody(req, timeoutMs) {
 // Creates the HTTP server. Call server.listen(port, "127.0.0.1") to start it.
 export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, serial = "", bodyTimeoutMs = DEFAULT_BODY_TIMEOUT_MS, verifyAction = async () => false, approveAction = async () => false, probeDevice = null, approvalTimeoutMs = LOCAL_APPROVAL_TIMEOUT_MS } = {}) {
   if (typeof exec !== "function") throw new Error("A device exec function is required.");
-  if (typeof token !== "string" || token.length < MIN_TOKEN_LENGTH) {
-    throw new Error("A local agent token of at least " + MIN_TOKEN_LENGTH + " characters is required.");
+  if (typeof token !== "string" || token.length < MIN_TOKEN_LENGTH || !/^[\x21-\x7e]+$/.test(token)) {
+    throw new Error("A local agent token of at least " + MIN_TOKEN_LENGTH + " printable characters without spaces is required.");
   }
   if (serial && !isValidSerial(serial)) throw new Error("ULTRON_DEVICE_SERIAL is not a valid device serial.");
   if (typeof verifyAction !== "function") throw new Error("A Worker action verifier is required.");
@@ -165,9 +165,19 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
     seenRequests.set(proof.id, proof.expiresAt);
     return "ok";
   };
+  // Keep the phone shown at Connect pinned through subsequent actions and rechecks.
+  let targetSerial = serial;
   const deviceStatus = async () => {
     if (!probeDevice) return null;
-    try { return await probeDevice(serial); } catch { return { ready: false, status: "adb_unavailable" }; }
+    try {
+      const device = await probeDevice(targetSerial);
+      if (!device?.ready) return { ready: false, status: device?.status || "not_ready" };
+      if (!isValidSerial(device.serial) || (targetSerial && targetSerial !== device.serial)) {
+        return { ready: false, status: "no_device" };
+      }
+      targetSerial = device.serial;
+      return device;
+    } catch { return { ready: false, status: "adb_unavailable" }; }
   };
 
   const server = createServer(async (req, res) => {
@@ -303,6 +313,10 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
       return;
     }
     if (res.destroyed || res.writableEnded) return;
+    if (proof.expiresAt <= Date.now()) {
+      json(res, 403, { ok: false, error: "The phone action expired." }, origin);
+      return;
+    }
     const claim = claimRequest(proof);
     if (claim !== "ok") {
       json(res, claim === "duplicate" ? 409 : 429, { ok: false, error: claim === "duplicate" ? "This request id was already used. Do not repeat the action." : "Too many signed device actions. Wait for earlier proofs to expire." }, origin);
@@ -340,7 +354,7 @@ export function createDeviceAgent({ exec, token, origins = DEFAULT_ORIGINS, seri
       json(res, 403, { ok: false, error: "The Worker-signed action expired." }, origin);
       return;
     }
-    try { verified = await verifyAction(structuredClone(proof)); } catch (error) {
+    try { verified = await verifyAction(structuredClone(proof), { fresh: true }); } catch (error) {
       sendVerifyError(res, origin, error);
       return;
     }
@@ -404,9 +418,8 @@ function proofMatchesAction(proof, actionName, args, requestId) {
   if (typeof proof.name !== "string" || !proof.name.startsWith("device_")) return false;
   const proofAction = proof.name.slice(7);
   if (!DEVICE_ACTION_NAMES.includes(proofAction) || actionName && proofAction !== actionName) return false;
-  if (actionName && JSON.stringify(proof.args) !== JSON.stringify(args)) return false;
   const checked = validateDeviceAction(proofAction, proof.args);
-  if (!checked.ok || JSON.stringify(checked.args) !== JSON.stringify(proof.args)) return false;
+  if (!checked.ok || !proof.args || (actionName && JSON.stringify(checked.args) !== JSON.stringify(args))) return false;
   if (!Number.isInteger(proof.round) || proof.round < 1 || proof.round > 3) return false;
   if (!Number.isInteger(proof.expiresAt) || proof.expiresAt <= Date.now() || proof.expiresAt > Date.now() + 10 * 60 * 1000 + 30_000) return false;
   if (typeof proof.sub !== "string" || !proof.sub || proof.sub.length > 255) return false;

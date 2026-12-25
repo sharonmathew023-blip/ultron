@@ -9,7 +9,7 @@
 //    only after its approval callback returns true. The permit is bound to the
 //    approved action and its arguments, expires quickly, and is used once.
 //  - The signed action id is reused as the agent request id, so the agent can refuse
-//    a duplicate until its signed proof expires.
+//    a duplicate until the signed proof expires.
 //  - A screenshot does not stay only on this computer. It is resized here, then sent
 //    to the Cloudflare Worker and to Google Gemini so the model can see the screen.
 (function (global) {
@@ -17,7 +17,7 @@
 
   var DEFAULT_AGENT_URL = "http://127.0.0.1:8765";
   var DEFAULT_TIMEOUT_MS = 30000;
-  var ACTION_TIMEOUT_MS = 135000; // includes local approval, device probe and ADB steps
+  var ACTION_TIMEOUT_MS = 150000; // 45 s approval, probe, two checks and up to three 20 s ADB steps
   var MAX_ACTIONS_PER_TURN = 3;
   var MAX_SCREENSHOT_CHARS = 1900000; // the Worker rejects 2,000,000 base64 characters
   var TOKEN_HEADER = "x-ultron-agent-token";
@@ -50,7 +50,7 @@
   }
 
   function abortError() {
-    return clientError("stopped", "Stopped.");
+    return clientError("stopped", "Stopped.", { stopped: true });
   }
 
   function prunePermits(now) {
@@ -85,6 +85,7 @@
     var clean = validateArguments(action, request.args);
     var permit = randomPermitToken();
     permits.set(permit, {
+      requestId: request.id,
       binding: action + "\n" + JSON.stringify(clean),
       expiresAt: Math.min(now + PERMIT_TTL_MS, request.expiresAt),
       used: false,
@@ -93,7 +94,7 @@
   }
 
   // Checks and consumes one permit. The check runs before any network request.
-  function consumePermit(permit, name, args) {
+  function consumePermit(permit, name, args, requestId) {
     if (typeof permit !== "string" || !PERMIT_RE.test(permit)) {
       throw clientError("approval_required", "This phone action was not approved. Ask for approval again.");
     }
@@ -103,7 +104,7 @@
     entry.used = true;
     if (Date.now() > entry.expiresAt) throw clientError("permit_expired", "This approval expired. Ask for approval again.");
     var clean = validateArguments(name, args);
-    if (entry.binding !== name + "\n" + JSON.stringify(clean)) {
+    if (entry.requestId !== requestId || entry.binding !== name + "\n" + JSON.stringify(clean)) {
       throw clientError("permit_mismatch", "This approval is for a different action. Ask for approval again.");
     }
     return clean;
@@ -129,11 +130,14 @@
   }
 
   function setToken(value) {
-    token = typeof value === "string" ? value.trim() : "";
+    clearToken();
+    var candidate = typeof value === "string" ? value.trim() : "";
+    if (/^[\x21-\x7e]{32,}$/.test(candidate)) token = candidate;
     return hasToken();
   }
 
   function clearToken() {
+    permits.clear();
     token = "";
   }
 
@@ -146,7 +150,9 @@
   }
 
   function setAgentUrl(value) {
-    agentBase = normalizeAgentUrl(value);
+    var next = normalizeAgentUrl(value);
+    if (next !== agentBase) clearToken();
+    agentBase = next;
     return agentBase;
   }
 
@@ -262,7 +268,8 @@
     var headers = { "content-type": "application/json", "cache-control": "no-store" };
     headers[TOKEN_HEADER] = token;
     if (options.requestId) headers[REQUEST_ID_HEADER] = options.requestId;
-    var response, body = null;
+    var response;
+    var body;
     try {
       response = await global.fetch(agentBase + path, {
         method: init.method || "GET",
@@ -270,6 +277,7 @@
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
         signal: guard.signal,
         mode: "cors",
+        redirect: "error",
         credentials: "omit",
         cache: "no-store",
         referrerPolicy: "no-referrer",
@@ -281,10 +289,10 @@
     } catch (error) {
       if (guard.stopped()) throw abortError();
       if (guard.timedOut()) {
-        throw clientError("timeout", "The local agent did not answer in time.", { uncertain: init.method === "POST" });
+        throw clientError("timeout", "The local agent did not answer in time.", { uncertain: path === "/action" });
       }
       if (error && error.code === "invalid_response") throw error;
-      throw clientError("unreachable", "Could not reach the local agent at " + agentBase + ". Is it running on this computer?", { uncertain: init.method === "POST" });
+      throw clientError("unreachable", "Could not reach the local agent at " + agentBase + ". Is it running on this computer?", { uncertain: path === "/action" });
     } finally {
       guard.cleanup();
     }
@@ -295,7 +303,10 @@
   async function health(options) {
     var body = await send("/health", { method: "GET" }, options);
     if (!body || body.ok !== true) throw clientError("agent_error", "The agent health check failed.");
-    return { ok: true, actions: Array.isArray(body.actions) ? body.actions.slice() : [], serial: body.serial || null, protocol: body.protocol, ...(typeof body.adbReady === "boolean" ? { adbReady: body.adbReady, adbStatus: body.adbStatus } : {}) };
+    if (body.protocol !== 1 || !Array.isArray(body.actions) || !ACTION_NAMES.every(function (name) { return body.actions.includes(name); })) {
+      throw clientError("incompatible", "Update the local agent. Its protocol or supported actions do not match this page.");
+    }
+    return { ok: true, actions: body.actions.slice(), serial: body.serial || null, protocol: body.protocol, adbReady: body.adbReady, adbStatus: body.adbStatus };
   }
 
   async function verifyRequest(request, options) {
@@ -314,7 +325,7 @@
   // A valid one-shot permit is required before any network call is made.
   async function runAction(name, args, options) {
     options = options || {};
-    var clean = consumePermit(options.permit, name, args);
+    var clean = consumePermit(options.permit, name, args, options.requestId);
     var requestId = options.requestId;
     if (requestId !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(String(requestId))) {
       throw clientError("invalid_id", "The action id is not valid.");
@@ -330,6 +341,9 @@
     });
     if (!body || body.ok !== true || !body.result || body.result.ok !== true) {
       return { ok: false, action: name, error: (body && (body.error || (body.result && body.result.error))) || "The phone action failed." };
+    }
+    if (body.action !== name || body.result.action !== name || (name !== "screenshot" && body.result.exitCode !== 0)) {
+      throw clientError("bad_result", "The local agent returned an unexpected action result.", { uncertain: true });
     }
     if (name === "screenshot") {
       var png = body.result.pngBase64;
@@ -369,6 +383,31 @@
     };
   }
 
+  // These two fields stay in memory for the Worker round trip only. Keep them
+  // separate from the fixed, independently verified local proof.
+  function withCallMetadata(body, request) {
+    if (request.callId) body.callId = request.callId;
+    if (request.thoughtSignature) body.thoughtSignature = request.thoughtSignature;
+    return body;
+  }
+
+  // PNG IHDR stores big-endian dimensions. Tell the model the original pixel
+  // grid even if the image needs shrinking before upload.
+  function screenshotDimensions(png) {
+    if (typeof png !== "string" || png.length < 32) return {};
+    var head;
+    try { head = atob(png.slice(0, 32)); } catch (_) { return {}; }
+    if (head.slice(12, 16) !== "IHDR") return {};
+    function dimension(offset) {
+      var n = 0;
+      for (var i = offset; i < offset + 4; i++) n = n * 256 + head.charCodeAt(i);
+      return n;
+    }
+    var width = dimension(16), height = dimension(20);
+    if (!width || !height || width > COORD_MAX || height > COORD_MAX) return {};
+    return { screenWidth: width, screenHeight: height };
+  }
+
   // Runs one approved action and turns it into the result the Worker accepts.
   async function executeRequest(request, deps, signal, permit) {
     // The frame keeps the device_* name for the Worker; the agent gets the short name.
@@ -378,8 +417,9 @@
     }
     if (frameActionName(request.name) === "screenshot") {
       var png = outcome.pngBase64;
+      var dimensions = screenshotDimensions(png);
       if (deps.prepareScreenshot) png = await deps.prepareScreenshot(png, signal);
-      return { id: request.id, name: request.name, ok: true, pngBase64: png };
+      return Object.assign({ id: request.id, name: request.name, ok: true, pngBase64: png }, dimensions);
     }
     return { id: request.id, name: request.name, ok: true, exitCode: 0 };
   }
@@ -405,7 +445,7 @@
       var reply = await options.sendRound({
         deviceRound: round,
         deviceTrail: pending ? history.slice(0, -1) : history.slice(),
-        devicePending: pending ? devicePendingBody(pending) : null,
+        devicePending: pending ? withCallMetadata(devicePendingBody(pending), pending) : null,
         deviceResult: pendingResult,
       });
       if (!reply || reply.kind === "text") return { text: reply ? reply.text : "", trail: history.slice(), cancelled: false };
@@ -419,12 +459,15 @@
       }
       if (options.signal && options.signal.aborted) throw abortError();
 
+      if (request.round !== round) throw clientError("invalid_frame", "The Worker returned an out-of-order phone action.");
+      if (request.expiresAt <= Date.now()) throw clientError("expired_frame", "The phone action expired.");
       handled.add(request.id);
       // Verify directly through the local agent before asking for browser approval.
       // The local agent repeats this check before its own console prompt and ADB.
       await verifyRequest(request, { signal: options.signal });
+      if (options.signal && options.signal.aborted) throw abortError();
       var approved = await options.approve(request, options.signal);
-      if (!approved) {
+      if (approved !== true) {
         if (options.onStop) options.onStop("cancelled");
         return { text: "I did not run that phone action.", trail: history.slice(), cancelled: true };
       }
@@ -433,11 +476,11 @@
       // The permit is minted only here, after approval and before execution.
       var permit = mintPermit(request);
       var result = await executeRequest(request, deps, options.signal, permit);
+      if (options.signal && options.signal.aborted) throw abortError();
       if (options.onResult) options.onResult(request, result);
-      if (result.ok !== true && result.error) {
-        // A failed action is still reported to the Worker, so the model can explain it.
-      }
-      history.push({ name: request.name, args: request.args, result: result });
+      // Only the pending report needs pixel data. Subsequent rounds retain a summary.
+      var summary = result.pngBase64 ? { ok: true, captured: true } : result;
+      history.push(withCallMetadata({ name: request.name, args: request.args, result: summary }, request));
       pending = request;
       pendingResult = result;
       round = request.round + 1;

@@ -4,10 +4,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { PassThrough } from "node:stream";
 import vm from "node:vm";
 import { createDeviceAgent, DEFAULT_ORIGINS, MIN_TOKEN_LENGTH } from "../device-agent/agent.js";
 import { createAdbExec, probeAdbDevice } from "../device-agent/adb.js";
-import { createWorkerVerifier } from "../device-agent/server.js";
+import { createWorkerVerifier, approveInTerminal } from "../device-agent/server.js";
 import { signDeviceAction } from "../worker.js";
 
 const clientSource = fs.readFileSync(new URL("../device-client.js", import.meta.url), "utf8");
@@ -38,7 +42,7 @@ async function startAgent(options = {}) {
     exec,
     port,
     url: "http://127.0.0.1:" + port,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }),
   };
 }
 
@@ -713,4 +717,105 @@ test("valid rounds 1..3 succeed and a signed round-4 proof cannot bypass the loc
   } finally {
     await agent.close();
   }
+});
+
+test("the serial selected on connect stays pinned through approval, execution and reconnect", async () => {
+  let current = "A1";
+  let approvedSerial;
+  const exec = fakeExec(argv => ({ exitCode: 0, stdout: Buffer.from(argv[0] === "devices" ? current + "\tdevice\n" : "") }));
+  const agent = await startAgent({ exec, probeDevice: preferred => probeAdbDevice(exec, preferred), approveAction: async ({ serial }) => { approvedSerial = serial; return true; } });
+  try {
+    assert.equal((await (await fetch(agent.url + "/health", { headers: auth })).json()).serial, "A1");
+    const args = { x: 1, y: 2 };
+    const res = await fetch(agent.url + "/action", { method: "POST", headers: { ...auth, "x-ultron-request-id": ACTION_ID },
+      body: JSON.stringify({ name: "tap", args, ...ACTION_PROOF("tap", { y: 2, x: 1 }) }) });
+    assert.equal(res.status, 200);
+    assert.equal(approvedSerial, "A1");
+    assert.deepEqual(exec.calls[2], ["-s", "A1", "shell", "input", "tap", "1", "2"]);
+    current = "B2";
+    assert.equal((await (await fetch(agent.url + "/health", { headers: auth })).json()).adbReady, false);
+  } finally { await agent.close(); }
+});
+
+test("terminal approval denies EOF and cancellation and requires an explicit yes", { timeout: 2000 }, async () => {
+  for (const answer of ["yes", "n", "eof", "cancel"]) {
+    const stdin = new PassThrough();
+    const controller = new AbortController();
+    const approved = approveInTerminal({ name: "tap", args: { x: 1, y: 2 }, signal: controller.signal }, stdin, new PassThrough());
+    if (answer === "cancel") controller.abort();
+    else if (answer === "eof") stdin.end();
+    else stdin.write(answer + "\n");
+    assert.equal(await approved, answer === "yes");
+    assert.equal(stdin.listenerCount("data"), 0, "prompt released the terminal");
+    stdin.destroy();
+  }
+});
+
+test("closing the browser request cancels the local prompt without ADB and releases the lock", { timeout: 3500 }, async () => {
+  let start, cancel;
+  const started = new Promise(resolve => { start = resolve; });
+  const stopped = new Promise(resolve => { cancel = resolve; });
+  let count = 0;
+  const agent = await startAgent({ approveAction: async ({ signal }) => {
+    if (++count > 1) return true;
+    signal.addEventListener("abort", cancel, { once: true });
+    start();
+    await stopped;
+    return true; // even if a late answer is positive, the request has gone away
+  } });
+  const args = { x: 1, y: 2 };
+  const action = (id, signal) => fetch(agent.url + "/action", {
+    method: "POST", headers: { ...auth, "x-ultron-request-id": id }, signal,
+    body: JSON.stringify({ name: "tap", args, ...ACTION_PROOF("tap", args, id) }),
+  });
+  try {
+    const controller = new AbortController();
+    const pending = action(ACTION_ID, controller.signal);
+    await started;
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await stopped;
+    assert.equal(agent.exec.calls.length, 0);
+    assert.equal((await action("dev-aaaaaaaa-2222-3333-4444-555555555555")).status, 200);
+    assert.equal(agent.exec.calls.length, 1);
+  } finally { await agent.close(); }
+});
+
+test("post-approval verification cannot use a cached positive proof", async () => {
+  let checks = 0;
+  const verifyAction = createWorkerVerifier("v".repeat(32), "https://worker.test", {
+    fetchImpl: async () => ++checks === 1 ? Response.json({ verified: true }) : new Response(null, { status: 403 }),
+  });
+  const agent = await startAgent({ verifyAction });
+  try {
+    const args = { x: 1, y: 2 };
+    const response = await fetch(agent.url + "/action", { method: "POST", headers: { ...auth, "x-ultron-request-id": ACTION_ID },
+      body: JSON.stringify({ name: "tap", args, ...ACTION_PROOF("tap", args) }) });
+    assert.equal(response.status, 403);
+    assert.equal(checks, 2);
+    assert.equal(agent.exec.calls.length, 0);
+  } finally { await agent.close(); }
+});
+
+test("smoke --check requires an authorized phone and only reads health", async () => {
+  let device = { ready: false, status: "unauthorized" };
+  let verificationCalls = 0;
+  const agent = await startAgent({
+    probeDevice: async () => device,
+    verifyAction: async () => { verificationCalls++; return false; },
+  });
+  const check = () => promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL("../device-agent/smoke.mjs", import.meta.url)), "--check"], {
+      env: { ...process.env, ULTRON_AGENT_TOKEN: TOKEN, ULTRON_AGENT_URL: agent.url, ULTRON_DEVICE_SIGNING_SECRET: "" },
+      timeout: 10000,
+    });
+  try {
+    await assert.rejects(check(), error => error.code === 1 && /FAIL +health +unauthorized/.test(error.stdout));
+    device = { ready: true, status: "ready", serial: "A1" };
+    const { stdout } = await check();
+    assert.match(stdout, /PASS +health +ADB device ready/);
+    assert.ok(!stdout.includes(TOKEN));
+    assert.equal(verificationCalls, 0);
+    assert.deepEqual(agent.exec.calls, []);
+  } finally { await agent.close(); }
 });
