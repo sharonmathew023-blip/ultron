@@ -1,76 +1,59 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyUltronIdentity, ULTRON_IDENTITY_PROMPT } from "./identity.js";
+import { readFileSync } from "node:fs";
+import { applyUltronIdentity, ULTRON_IDENTITY_PROMPT, ULTRON_VOICE } from "./identity.js";
 import { applyMode, forBackupProvider } from "./modes.js";
 
-test("core identity is injected once and remains server-owned", () => {
-  const input = { messages: [{ role: "user", content: "Who are you?" }] };
-  applyUltronIdentity(input);
-  applyUltronIdentity(input);
-  assert.equal(input.messages.filter((m) => m.role === "system" && m.content === ULTRON_IDENTITY_PROMPT).length, 1);
-  assert.match(input.messages.at(-1).content, /Sharon Mathew/);
-  assert.match(input.messages.at(-1).content, /OpenClaude/);
-  assert.match(input.messages.at(-1).content, /Vibecoded it 🫩🥀/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Claude, ChatGPT, Gemini, and Freebuff/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /substantial, clearly sectioned introduction/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Cloudflare KV/);
+const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
+const prompt = request => request.messages.filter(m => m.role === "system").map(m => m.content).join("\n\n");
+
+test("runtime matches permanent voice and project facts byte for byte", () => {
+  const blocks = Array.from(read("./ultron_identity.md").matchAll(/~~~text\n([\s\S]*?)\n~~~/g), m => m[1]);
+  assert.equal(blocks.length, 3);
+  assert.equal(ULTRON_VOICE, blocks[0]);
+  assert.equal(ULTRON_IDENTITY_PROMPT, blocks.slice(0, 2).join("\n\n"));
+  assert.equal(prompt(applyUltronIdentity({ ultron_personality: "unhinged" })), blocks.join("\n\n"));
 });
 
-test("ULTRON includes its custom inappropriate-content and large-task catchphrases", () => {
-  assert.match(ULTRON_IDENTITY_PROMPT, /Ninte uddesham enikku manassilayi, ath ivide nadakilla/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not use that catchphrase for legitimate sexual-health/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /This exact catchphrase is the only style exception/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not trigger this restriction for profanity/i);
+for (const variant of [undefined, "normal", "invalid", "unhinged"]) {
+  test("server-owned voice appears once with personal preferences in mode " + variant, () => {
+    const input = { ultron_personality: variant, messages: [
+      { role: "system", content: ULTRON_IDENTITY_PROMPT },
+      { role: "system", content: "Use short sentences" },
+      { role: "user", content: "Who are you?" },
+    ] };
+    applyUltronIdentity(input);
+    applyUltronIdentity(input);
+    assert.equal(prompt(input).split(ULTRON_VOICE).length, 2);
+    assert.ok(prompt(input).startsWith("Use short sentences"));
+    assert.equal(prompt(input).includes("extra banter"), variant === "unhinged");
+    assert.equal(input.messages[1].content, "Who are you?");
+  });
+}
+
+test("ULTRON preserves factual identity without scripted intros or catchphrases", () => {
+  for (const text of ["Sharon Mathew", "OpenClaude", "Claude, ChatGPT, Gemini, and Freebuff", "Cloudflare KV",
+    "Never invent facts or completed actions", "Never pretend to have real emotions or consciousness",
+    "Challenge bad ideas", "Don't repeat the same jokes or catchphrases"]) assert.ok(ULTRON_IDENTITY_PROMPT.includes(text));
+  assert.doesNotMatch(ULTRON_IDENTITY_PROMPT, /Ninte uddesham|Ith ennekond|uncensored|clearly sectioned introduction/);
 });
 
-test("identity composes with server-owned modes and survives Groq backup conversion", () => {
+test("identity composes with Research and survives backup conversion", () => {
   const input = { mode: "research", messages: [{ role: "user", content: "Explain ULTRON" }] };
   assert.equal(applyMode(input), "research");
   applyUltronIdentity(input);
   const backup = forBackupProvider(input, "research");
-  const systemText = backup.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
-  assert.match(systemText, /Sharon Mathew/);
-  assert.match(systemText, /OpenClaude/);
-  assert.match(systemText, /not available for this answer|Web search is not available/i);
-  assert.equal(input.messages.filter((m) => m.role === "system" && m.content === ULTRON_IDENTITY_PROMPT).length, 1);
+  assert.ok(prompt(backup).includes(ULTRON_VOICE));
+  assert.match(prompt(backup), /Web search is not available/i);
+  assert.ok(prompt(input).includes("Use Google Search"));
 });
 
-test("professional artifacts and sensitive conversations are explicitly protected from forced snark", () => {
-  assert.match(ULTRON_IDENTITY_PROMPT, /professional writing/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not force jokes into sensitive conversations/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not force profanity, slang, jokes, or roasting/i);
-});
-
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-const here = path.dirname(fileURLToPath(import.meta.url));
-test("Cloudflare Worker injects the core identity after its mode prompt", () => {
-  const worker = fs.readFileSync(path.join(here, "worker.js"), "utf8");
-  assert.match(worker, /import \{ applyUltronIdentity \} from \"\.\/identity\.js\"/);
-  assert.match(worker, /const activeMode = applyMode\(input\);\s*applyUltronIdentity\(input\)/);
-});
-
-
-test("ULTRON matches the user's language and script", () => {
-  assert.match(ULTRON_IDENTITY_PROMPT, /same language and script as the user's latest message/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Manglish.*Latin letters/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Hindi gets Hindi/i);
-});
-
-test("ULTRON adapts language, script, and tone without treating profanity as a refusal trigger", () => {
-  assert.match(ULTRON_IDENTITY_PROMPT, /ADAPTIVE LANGUAGE AND TONE/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Match the user's tone and intensity/);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not censor ordinary profanity/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Malayalam script, Manglish in Latin letters/i);
-  assert.match(ULTRON_IDENTITY_PROMPT, /Do not force profanity, slang, jokes, or roasting/i);
-});
-
-test("Unhinged toggle injects its server-owned personality prompt", () => {
-  const input = { ultron_personality: "unhinged", messages: [{ role: "user", content: "Roast me" }] };
-  applyUltronIdentity(input);
-  const systemText = input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
-  assert.match(systemText, /UNHINGED PERSONALITY MODE/);
-  assert.match(systemText, /Malayalam swear words, Manglish profanity/);
+test("script, audience, compassion and permissions apply in both styles", () => {
+  for (const mode of ["normal", "unhinged"]) {
+    const text = prompt(applyUltronIdentity({ ultron_personality: mode }));
+    for (const line of ["Manglish in Latin letters", "Hindi for Hindi", "Malayalam script",
+      "professional writing", "Be serious and compassionate", "Roast users playfully, never maliciously",
+      "Keep humour separate from operational permissions", "Never bypass security restrictions",
+      "Respect privacy, authentication and authorization", "Don't force jokes"]) assert.ok(text.includes(line));
+  }
 });

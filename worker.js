@@ -2043,6 +2043,14 @@ function classifyRequest(messages) {
   return "general";
 }
 
+// Keep one leading system message for OpenAI-compatible backups in the same order as Gemini.
+function backupMessages(messages) {
+  const instructions = messages.filter(m => m.role === "system").map(m => m.content).join("\n\n");
+  const chat = messages.filter(m => m.role !== "system");
+  if (instructions) chat.unshift({ role: "system", content: instructions });
+  return chat;
+}
+
 async function callCloudflareFallback(input, env, timeoutMs = 18_000, options = {}) {
   if (!env.AI || typeof env.AI.run !== "function") return { message: "Cloudflare Workers AI binding is unavailable." };
   const messages = [];
@@ -2059,7 +2067,7 @@ async function callCloudflareFallback(input, env, timeoutMs = 18_000, options = 
   try {
     const model = String(env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
     const result = await Promise.race([
-      env.AI.run(model, { messages, max_tokens: Number.isInteger(input.max_tokens) ? input.max_tokens : 2048 }),
+      env.AI.run(model, { messages: backupMessages(messages), max_tokens: Number.isInteger(input.max_tokens) ? input.max_tokens : 2048 }),
       new Promise((_, reject) => {
         if (scoped.signal.aborted) {
           reject(new Error(scoped.aborted() ? "Request cancelled." : "Cloudflare AI timed out."));
@@ -2307,7 +2315,7 @@ async function callGroqFallback(input, env, timeoutMs = 30_000, options = {}) {
   // Normalize the old configured value too, so existing Worker secrets do not keep breaking fallback.
   const model = configuredModel === "llama-3.3-70b-versatile" ? "openai/gpt-oss-120b" : configuredModel;
   if (!GROQ_MODEL_RE.test(model) || model.includes("..")) return { message: "GROQ_MODEL is invalid." };
-  const body = { model, messages, stream: true };
+  const body = { model, messages: backupMessages(messages), stream: true };
   if (typeof input.temperature === "number") body.temperature = input.temperature;
   if (typeof input.top_p === "number") body.top_p = input.top_p;
   if (Number.isInteger(input.max_tokens) && input.max_tokens > 0) body.max_tokens = input.max_tokens;
