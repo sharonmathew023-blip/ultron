@@ -2140,3 +2140,55 @@ test("Code requests retain text provider fallback without adding tools", async (
   assert.equal(res.status, 200);
   assert.match(await res.text(), /from groq/);
 });
+
+test("coding and document requests keep source, screen and PDF context out of the image generators", () => {
+  const image = { type: "image_url", image_url: { url: "data:image/png;base64,AQID" } };
+  const pdf = { type: "image_url", image_url: { url: "data:application/pdf;base64,AQID" } };
+  for (const [text, ...files] of [
+    ["Fix this code using the screenshot", image],
+    ["Make my app look like this image", image],
+    ["How do I change this background in CSS?", image],
+    ["Fix this error", image],
+    ["Make this caption clearer", pdf],
+    ["Improve my logo", image, pdf],
+    ["Review the design\n\nFILE: demo.js\n// create an image", image],
+    ["Try this\n\nFILE: demo.js\n// create an image"],
+    ["Make an image upload component in React"],
+    ["Create a website for a photo studio"],
+    ["Generate a photo gallery"],
+  ]) {
+    const messages = [{ role: "user", content: [{ type: "text", text }, ...files] }];
+    assert.equal(W.detectImageGenerationRequest(messages), null, text);
+    assert.equal(W.detectImageEditRequest(messages), null, text);
+  }
+  assert.ok(W.detectImageGenerationRequest([{ role: "user", content: "Create an icon for my app" }]));
+  for (const text of ["Remove the background", "Create a poster using this picture"]) {
+    const request = W.detectImageEditRequest([{ role: "user", content: [{ type: "text", text }, image] }]);
+    assert.deepEqual([...request.images[0].bytes], [1, 2, 3]);
+  }
+});
+
+test("mixed attachments reach the text model intact and invalid references fail before model requests", async () => {
+  let parts;
+  const t = await e2eSetup({
+    gemini: init => {
+      parts = JSON.parse(init.body).contents.at(-1).parts;
+      return okStream([sse("reviewed", { finishReason: "STOP" })]);
+    },
+    groq: () => { throw new Error("Unexpected backup"); },
+  });
+  const post = (text, ...urls) => t.post(t.env(), [{ role: "user", content: [
+    { type: "text", text }, ...urls.map(url => ({ type: "image_url", image_url: { url } })),
+  ] }]);
+  const image = "data:image/png;base64,AQID";
+  const answer = await post("Fix this problem", "data:application/pdf;base64,BAUG", image);
+  assert.equal(answer.status, 200);
+  assert.match(await answer.text(), /reviewed/);
+  assert.deepEqual(parts.slice(1).map(p => p.inlineData), [
+    { mimeType: "application/pdf", data: "BAUG" }, { mimeType: "image/png", data: "AQID" },
+  ]);
+  assert.equal((await post("Edit the photo", "data:image/png;base64,INVALID!")).status, 400);
+  assert.equal((await post("Edit the photo", ...Array(5).fill(image))).status, 400);
+  assert.equal((await post("Remove the background", "data:image/png;base64,A")).status, 400);
+  assert.equal(t.seen.gemini, 1);
+});

@@ -411,3 +411,61 @@ test("the mode control synchronizes Research, accessibility state and the prompt
     assert.equal(/research/i.test(prompt.placeholder), mode === "research");
   }
 });
+
+test("reference photos fit within 511 pixels without stretching or upscaling", async () => {
+  for (const [w, h, width, height] of [[1024,512,511,256], [512,512,511,511], [400,800,256,511], [12,23,12,23]]) {
+    class Image {
+      set src(value) { this.naturalWidth = w; this.naturalHeight = h; this.onload(); }
+    }
+    const canvas = { getContext: () => ({ drawImage() {} }), toDataURL: () => "resized" };
+    const ctx = { Image, document: { createElement: () => canvas } };
+    vm.runInNewContext(browserFunction("resizeImageDataUrlForEdit"), ctx);
+    assert.equal(await ctx.resizeImageDataUrlForEdit("test"), "resized");
+    assert.deepEqual([canvas.width, canvas.height], [width, height]);
+  }
+});
+
+function uploadContext() {
+  const messages = [], button = { setAttribute() {}, removeAttribute() {} };
+  const ctx = { messages, accountSessionEpoch: 1, selectedAttachments: [],
+    document: { getElementById: () => button },
+    showToast: message => messages.push(message), renderAttachmentPreview() {}, updateComposerAction() {} };
+  vm.runInNewContext(browserFunction("addAttachments"), ctx);
+  return ctx;
+}
+
+test("16 MB total, source file support, truncation notice and failed read recovery", async () => {
+  const ctx = uploadContext();
+  const limit = 16 * 1024 * 1024;
+  const file = { name: "demo.tsx", type: "", size: limit, slice: () => ({ text: async () => "a".repeat(120001) }) };
+  const target = { files: [file, { ...file, size: 1 }] };
+  await ctx.addAttachments({ target });
+  assert.equal(ctx.selectedAttachments.length, 1);
+  assert.equal(ctx.selectedAttachments[0].content.length, 120000);
+  assert.equal(ctx.selectedAttachments[0].truncated, true);
+  assert.match(ctx.messages[0], /16 MB/);
+  assert.match(ctx.messages[0], /120,000/);
+  assert.equal(target.disabled, false);
+  ctx.selectedAttachments = [];
+  target.files = [{ ...file, slice: () => { throw new Error("read failed"); } }];
+  await ctx.addAttachments({ target });
+  assert.equal(target.disabled, false);
+  assert.match(ctx.messages.at(-1), /could not be read/);
+});
+
+test("an asynchronous attachment read cannot move a file to another account or draft", async () => {
+  for (const changeAccount of [true, false]) {
+    const ctx = uploadContext();
+    let release;
+    const file = { name: "example.mjs", type: "", size: 20, slice: () => ({ text: () => new Promise(r => { release = r; }) }) };
+    const target = { files: [file] };
+    const adding = ctx.addAttachments({ target });
+    assert.ok(target.disabled);
+    if (changeAccount) ctx.accountSessionEpoch++;
+    ctx.selectedAttachments = [];
+    release("private file");
+    await adding;
+    assert.equal(ctx.selectedAttachments.length, 0);
+    assert.deepEqual(ctx.messages, []);
+  }
+});
