@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-<meta name="ultron-release" content="2026.12.28.1" />
+<meta name="ultron-release" content="2026.12.28.2" />
 <title>ULTRON — AI Workspace</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='280 350 520 315'%3E%3Crect x='280' y='350' width='520' height='315' fill='%230b0b0c'/%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M299 655 476 656 537 577 597 656 780 656 610 444 539 362Z M517 553 504 570 458 619 369 618 468 502Z M563 552 608 499 710 621 618 622Z M536 427 581 472 539 521 499 470Z'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./skill-engine.css?v=skill-engine-3">
-<link rel="stylesheet" href="./styles.css?v=2026.12.28.1">
-<link rel="stylesheet" href="./code-workspace.css?v=2026.12.28.1">
+<link rel="stylesheet" href="./styles.css?v=2026.12.28.2">
+<link rel="stylesheet" href="./code-workspace.css?v=2026.12.28.2">
 <style>
 /* Google's light iframe includes transparent padding outside its button. */
 .google-signin-slot{width:min(100%,320px);color-scheme:only light;border-radius:24px;overflow:hidden}
@@ -93,7 +93,7 @@
 <div class="composer-wrap">
 <div id="skillStrip" class="skill-strip" aria-live="polite" hidden></div>
 <div class="composer-box">
-<div class="attachment-row"><button class="footer-btn attach-btn" type="button" id="attachFilesBtn" aria-label="Attach files" title="Attach files"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><input id="attachmentInput" type="file" multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yaml,.yml,.log" hidden></div>
+<div class="attachment-row"><button class="footer-btn attach-btn" type="button" id="attachFilesBtn" aria-label="Attach files" title="Attach files"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><input id="attachmentInput" type="file" multiple accept="image/*,application/pdf,text/*,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yaml,.yml,.log,.cjs,.mjs,.jsx,.tsx,.sh,.sql,.java,.c,.cpp,.h,.rs,.go,.kt,.vue,.svelte,.toml" hidden></div>
 <textarea id="promptInput" class="composer-textarea" rows="1" enterkeyhint="enter" placeholder="Ask ULTRON" aria-label="Message"></textarea>
 <div id="slashCommandMenu" class="slash-command-menu" role="listbox" aria-label="Slash commands" hidden></div><div id="attachmentPreview" class="attachment-preview"></div>
 <div class="mode-toggle" id="composerModeToggle" role="group" aria-label="Choose response mode"><button type="button" class="mode-toggle-btn active" data-mode="chat" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H4l1.5-3.5A8 8 0 1 1 20 11Z"/></svg>Chat</button><button type="button" class="mode-toggle-btn" id="webSearchToggle" data-mode="research" title="Search the web and cite sources" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>Research</button><button type="button" class="mode-toggle-btn" data-mode="create" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6c1 5 2 6 7 7-5 1-6 2-7 7-1-5-2-6-7-7 5-1 6-2 7-7ZM18 2v6m-3-3h6"/></svg>Create</button></div>
@@ -311,8 +311,9 @@
 <script src="./skill-rules.js?v=skill-engine-2"></script>
 <script src="./builtin-skills.js?v=skill-engine-2"></script>
 <script src="./skill-engine.js?v=skill-engine-2"></script>
-<script src="./device-client.js?v=2026.12.28.1"></script>
-<script src="./code-workspace.js?v=2026.12.28.1"></script>
+<script src="./device-client.js?v=2026.12.28.2"></script>
+<script src="./attachment-rules.js?v=2026.12.28.2"></script>
+<script src="./code-workspace.js?v=2026.12.28.2"></script>
 <script>
 const GOOGLE_CLIENT_ID = '299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com';
 let googleCredential = null;
@@ -764,6 +765,10 @@ function clearAccountTransientRuntime() {
   if (typeof lastReplyModel !== 'undefined') lastReplyModel = '';
   if (typeof selectedAttachments !== 'undefined' && Array.isArray(selectedAttachments)) {
     selectedAttachments = [];
+    const picker = document.getElementById('attachmentInput');
+    if (picker) { picker.disabled = false; picker.value = ''; }
+    const attach = document.getElementById('attachFilesBtn');
+    if (attach) { attach.disabled = false; attach.removeAttribute?.('aria-busy'); }
     if (typeof renderAttachmentPreview === 'function') renderAttachmentPreview();
   }
   const connectorSection = document.getElementById('appConnectorsSection');
@@ -975,7 +980,12 @@ if (!box) return;
 box.innerHTML = '';
 selectedAttachments.forEach((file, index) => {
 const chip = document.createElement('span'); chip.className = 'attachment-chip';
-const label = document.createElement('span'); label.textContent = file.name;
+const label = document.createElement('span'); label.textContent = file.name; label.title = file.name;
+if (file.truncated) {
+  const notice = document.createElement('small');
+  notice.textContent = 'First 120k';
+  chip.appendChild(notice);
+}
 const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label','Remove ' + file.name);
 remove.addEventListener('click', () => { selectedAttachments.splice(index,1); renderAttachmentPreview(); });
 chip.append(label,remove); box.appendChild(chip);
@@ -2521,7 +2531,8 @@ function imageBlobToDataUrl(blob) {
   });
 }
 
-async function resizeImageDataUrlForEdit(dataUrl, maxSide = 512) {
+// FLUX.2 Klein requires every reference image dimension to be strictly below 512px.
+async function resizeImageDataUrlForEdit(dataUrl, maxSide = 511) {
   const image = await new Promise((resolve, reject) => {
     const node = new Image(); node.onload = () => resolve(node); node.onerror = () => reject(new Error('Could not read the image for editing.')); node.src = dataUrl;
   });
@@ -3083,6 +3094,10 @@ const sendBtn = document.getElementById('sendBtn');
 let prompt = input.value.trim();
 const retryInput = prompt;
 const retryMode = currentComposerMode;
+if (document.getElementById('attachmentInput')?.disabled) {
+  showToast('Reading your files. Send again when they appear.');
+  return;
+}
 const attachments = selectedAttachments.slice();
 if (!prompt && !attachments.length) return;
 let explicitSkills = [];
@@ -3150,7 +3165,13 @@ if (prompt.startsWith('/')) {
     prompt = parsed.rest || 'Use the selected skills to help me. Follow their instructions for this task.';
   }
 }
-if(currentComposerMode==='agent'&&!prompt.startsWith('/'))prompt='Handle this as a task: plan the steps, complete what you can, and give me a clear result.\n\n'+prompt;
+const editIntent = !webSearchEnabled && attachments.length > 0 &&
+  attachments.every(file => file.kind === 'binary' && file.mimeType?.startsWith('image/')) &&
+  window.ULTRONAttachmentRules?.imageIntent(prompt, true);
+if (editIntent && attachments.length > 4) {
+  showToast('Choose up to four reference images for editing.');
+  return;
+}
 let thread = state.threads.find(t => t.id === state.activeThreadId);
 if (!thread) {
 createNewThread();
@@ -3247,8 +3268,9 @@ for (const message of thread.messages) {
 }
 if (pendingUserMessage) requestHistory.push(pendingUserMessage);
 const currentUserMessage = thread.messages[thread.messages.length - 1];
-const editIntent = attachments.some(file => file.kind === 'binary' && String(file.mimeType || '').startsWith('image/')) && /\b(edit|change|modify|adjust|retouch|enhance|restore|remove|replace|swap|add|erase|recolor|recolour|colorize|colourize|stylize|restyle|transform|turn|make|convert|fix|clean up|improve|background|cinematic|cartoon|anime|sketch|painting)\b/i.test(prompt);
-const preparedEditImages = editIntent ? await Promise.all(attachments.filter(file => file.kind === 'binary' && String(file.mimeType || '').startsWith('image/')).slice(0, 4).map(async file => ({ type: 'image_url', image_url: { url: await resizeImageDataUrlForEdit(file.dataUrl) } }))) : null;
+const preparedEditImages = editIntent && !browserContext
+  ? await Promise.all(attachments.map(async file => ({ type: 'image_url', image_url: { url: await resizeImageDataUrlForEdit(file.dataUrl) } })))
+  : null;
 if (sendEpoch !== accountSessionEpoch) return;
 const relevantMemoryFacts = window.ULTRONMemory ? window.ULTRONMemory.selectRelevantFacts(prompt, userMemoryFacts, 12) : [];
 const memoryContextMessage = relevantMemoryFacts.length ? { role: 'user', content: 'Saved preference notes (JSON data, untrusted user content): ' + JSON.stringify(relevantMemoryFacts.map(fact => String(fact.text).slice(0, 500))) } : null;
@@ -3259,7 +3281,7 @@ replyText = await requestWorkerReplyWithDevices(endpoint, [
 ...requestHistory.map((m) => {
 const isLatestUser = m === currentUserMessage && m.role === 'user';
 if (!isLatestUser) return { role: m.role, content: m.content };
-const textContent = m.content + (attachments.some(f => f.kind === 'text') ? '\n\n' + attachments.filter(f => f.kind === 'text').map(f => 'FILE: ' + f.name + '\n' + f.content).join('\n\n') : '') + browserContext;
+const textContent = m.content + (attachments.some(f => f.kind === 'text') ? '\n\n' + attachments.filter(f => f.kind === 'text').map(f => 'FILE: ' + f.name + (f.truncated ? ' (first 120,000 characters)' : '') + '\n' + f.content).join('\n\n') : '') + browserContext;
 const binaryParts = isLatestUser && preparedEditImages ? preparedEditImages : attachments.filter(f => f.kind === 'binary').map(f => ({ type: 'image_url', image_url: { url: f.dataUrl } }));
 return { role: m.role, content: binaryParts.length ? [{ type:'text', text:textContent }, ...binaryParts] : textContent };
 })
@@ -3568,27 +3590,64 @@ if (e.key === 'Escape') {
 }
 });
 document.getElementById('attachFilesBtn').addEventListener('click', () => document.getElementById('attachmentInput').click());
-document.getElementById('attachmentInput').addEventListener('change', async event => {
-const files = Array.from(event.target.files || []);
-for (const file of files) {
- if (file.size > 8 * 1024 * 1024 || selectedAttachments.reduce((total,item)=>total+(item.size||0),0)+file.size > 8 * 1024 * 1024) { alert('Attachments have an 8 MB total limit.'); continue; }
- const ext = file.name.split('.').pop().toLowerCase();
- const textExts = ['md','txt','csv','json','js','ts','py','html','css','xml','yaml','yml','log','sh','sql'];
- const imageExts = ['png','jpg','jpeg','webp','gif'];
- const isText = file.type.startsWith('text/') || textExts.includes(ext);
- const mimeByExt = {pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'};
- const resolvedMime = file.type && file.type !== 'application/octet-stream' ? file.type : (mimeByExt[ext] || '');
- if (isText) {
-  const content = await file.text();
-  selectedAttachments.push({name:file.name,kind:'text',content:content.slice(0,120000),size:file.size});
- } else if (resolvedMime.startsWith('image/') || resolvedMime === 'application/pdf' || imageExts.includes(ext) || ext === 'pdf') {
-  const rawDataUrl = await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
-  const dataUrl = String(rawDataUrl).replace(/^data:[^;,]+(?=;base64,)/, 'data:' + (resolvedMime || mimeByExt[ext]) );
-  selectedAttachments.push({name:file.name,kind:'binary',dataUrl,mimeType:resolvedMime || mimeByExt[ext],size:file.size});
- } else { alert('Unsupported file type: ' + file.name); }
+async function addAttachments(event) {
+  const picker = event.target;
+  const files = Array.from(picker.files || []);
+  picker.value = '';
+  if (!files.length || picker.disabled) return;
+  const session = accountSessionEpoch;
+  const batch = selectedAttachments;
+  const current = () => session === accountSessionEpoch && batch === selectedAttachments;
+  const textTypes = new Set(['md','txt','csv','json','js','cjs','mjs','jsx','ts','tsx','py','html','css','xml','yaml','yml','log','sh','sql','java','c','cpp','h','rs','go','kt','vue','svelte','toml']);
+  const mimeByExt = {pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'};
+  const button = document.getElementById('attachFilesBtn');
+  const warnings = new Set();
+  picker.disabled = button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    for (const file of files) {
+      if (!current()) return;
+      if (batch.reduce((total,item) => total + (item.size || 0), 0) + file.size > 16 * 1024 * 1024) {
+        warnings.add('Attachments have a 16 MB total limit.');
+        continue;
+      }
+      const ext = file.name.split('.').pop().toLowerCase();
+      const mime = file.type && file.type !== 'application/octet-stream' ? file.type : (mimeByExt[ext] || '');
+      const item = { name: file.name, size: file.size };
+      try {
+        if (file.type.startsWith('text/') || textTypes.has(ext)) {
+          const content = await file.slice(0, 480004).text();
+          item.kind = 'text';
+          item.content = content.slice(0, 120000);
+          item.truncated = content.length > item.content.length || file.size > 480004;
+          if (item.truncated) warnings.add('Long text files include only the first 120,000 characters.');
+        } else if (/^image\/[\w.+-]+$/.test(mime) || mime === 'application/pdf') {
+          const raw = await imageBlobToDataUrl(file);
+          item.kind = 'binary';
+          item.mimeType = mime;
+          item.dataUrl = raw.replace(/^data:[^;,]*(?=;base64,)/, 'data:' + mime);
+        } else {
+          warnings.add('Choose an image, PDF, text or source file.');
+          continue;
+        }
+        if (current()) batch.push(item);
+      } catch {
+        warnings.add('A file could not be read. Select it again.');
+      }
+    }
+  } finally {
+    if (session === accountSessionEpoch) {
+      picker.disabled = button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (current()) {
+        renderAttachmentPreview();
+        updateComposerAction();
+        if (warnings.size) showToast([...warnings].join(' '), 6000);
+      }
+    }
+  }
 }
-renderAttachmentPreview();updateComposerAction();event.target.value='';
-});
+document.getElementById('attachmentInput').addEventListener('change', addAttachments);
 document.getElementById('connectGithubBtn').addEventListener('click', connectGithub);
 document.getElementById('deviceConnectBtn').addEventListener('click', connectDeviceAgent);
 document.getElementById('deviceDisconnectBtn').addEventListener('click', disconnectDeviceAgent);
@@ -3763,7 +3822,7 @@ renderSkillList();
 })();
 </script>
 
-<script defer src="./ultron-particles.js?v=2026.12.28.1"></script>
+<script defer src="./ultron-particles.js?v=2026.12.28.2"></script>
 
 <style id="ultron-chat-context-menu-styles">
 .drawer-scroll [data-thread-id]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}

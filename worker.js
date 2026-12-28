@@ -27,6 +27,7 @@
 
 // Skill Engine 2.0 shares its parser, scanner, and tool catalog with the browser.
 import "./skill-rules.js";
+import "./attachment-rules.js";
 import { codeStepInput } from "./code-prompt.js";
 import { applyMode, forBackupProvider } from "./modes.js";
 import { applyUltronIdentity } from "./identity.js";
@@ -40,7 +41,7 @@ const PUBLIC_MODEL_TIERS = new Set(["auto", "fast", "reasoning", "ultron-auto", 
 const PUBLIC_MODEL_ID = "ultron";
 const PUBLIC_IMAGE_MODEL_ID = "ultron-image";
 const GROQ_MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/;
-const MAX_BODY_BYTES = 12_000_000;
+const MAX_BODY_BYTES = 24_000_000;
 const MAX_PAGE_BYTES = 2_000_000;
 const MODEL_LIST_CACHE_MS = 300_000;
 const MAX_MESSAGES = 200;
@@ -341,7 +342,7 @@ export default {
     }
 
     if (request.method === "GET" && (path === "" || path === "/health")) {
-      return reply({ ok: true, release: "2026.12.28.1", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
+      return reply({ ok: true, release: "2026.12.28.2", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
     }
 
     if (request.method === "GET" && path.endsWith("/models")) {
@@ -404,7 +405,7 @@ export default {
       return fail(400, "Could not read the request body.");
     }
     let input;
-    try { input = JSON.parse(raw); } catch { return fail(400, "Request body must be valid JSON."); }
+    try { input = JSON.parse(raw); raw = null; } catch { return fail(400, "Request body must be valid JSON."); }
 
     if (codeStep) {
       input = codeStepInput(input);
@@ -444,7 +445,9 @@ export default {
     const model = selectedModel.replace(/^models\//, "");
     if (!MODEL_RE.test(model)) return fail(400, "Invalid model name.");
 
-    const geminiBody = buildGeminiBody(input);
+    let geminiBody;
+    try { geminiBody = buildGeminiBody(input); }
+    catch { return fail(400, "Invalid attachment. Use images, PDFs or text."); }
     if (codeStep) geminiBody.generationConfig.responseMimeType = "application/json";
     if (!geminiBody.contents.length) return fail(400, "No user or assistant messages were provided.");
 
@@ -479,7 +482,10 @@ export default {
 
     // Image edits use FLUX.2 Klein 4B when the latest user turn includes image
     // attachments and an editing instruction. Text-only image generation remains Schnell.
-    const imageEditRequest = !codeStep && detectImageEditRequest(input.messages);
+    const allowImages = !codeStep && activeMode !== "research" && !input.web_search;
+    let imageEditRequest;
+    try { imageEditRequest = allowImages && detectImageEditRequest(input.messages); }
+    catch { return fail(400, "Invalid reference image. Use up to four images under 2 MB each after resizing."); }
     if (imageEditRequest) {
       if (!env.AI || typeof env.AI.run !== "function") return fail(503, "Image editing is not configured. Check the Workers AI binding named AI.");
       try {
@@ -513,7 +519,7 @@ export default {
     }
 
     // Explicit text-only image requests use the existing FLUX.1 Schnell path.
-    const imageRequest = !codeStep && detectImageGenerationRequest(input.messages);
+    const imageRequest = allowImages && detectImageGenerationRequest(input.messages);
     if (imageRequest) {
       if (!env.AI || typeof env.AI.run !== "function") return fail(503, "Image generation is not configured. Check the Workers AI binding named AI.");
       try {
@@ -1962,14 +1968,10 @@ function detectImageGenerationRequest(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i] && messages[i].role === "user") { latest = messages[i]; break; }
   }
-  if (!latest) return null;
-  const text = textOf(latest.content).replace(/\s+/g, " ").trim();
-  if (!text || text.length < 8) return null;
-  if (/^(what|why|how|when|where|who|explain|describe|tell me|can you explain)\b/i.test(text)) return null;
-  if (/\b(website|web app|application|game|program|code|script|spreadsheet|document)\b/i.test(text) && !/\b(image|picture|illustration|artwork|wallpaper|poster|drawing|photo)\b/i.test(text)) return null;
-  const asksToCreate = /\b(create|generate|draw|paint|render|make|produce|design)\b/i.test(text);
-  const asksForImage = /\b(image|picture|artwork|illustration|wallpaper|poster|drawing|photo|portrait|landscape|logo|icon|thumbnail|banner|graphic|social media post)\b/i.test(text);
-  if (!asksToCreate || !asksForImage) return null;
+  if (!latest || (Array.isArray(latest.content) && latest.content.some(part => part?.type === "image_url"))) return null;
+  const prompt = textOf(latest.content);
+  if (!globalThis.ULTRONAttachmentRules.imageIntent(prompt, false)) return null;
+  const text = prompt.replace(/\s+/g, " ").trim();
   return { prompt: text.slice(0, 2048) };
 }
 
@@ -1980,16 +1982,20 @@ function detectImageEditRequest(messages) {
     if (messages[i] && messages[i].role === "user") { latest = messages[i]; break; }
   }
   if (!latest || !Array.isArray(latest.content)) return null;
-  const text = textOf(latest.content).replace(/\s+/g, " ").trim();
-  const imageParts = latest.content.filter((item) => item && item.type === "image_url" && item.image_url && typeof item.image_url.url === "string");
-  if (!imageParts.length || !text || text.length < 3) return null;
-  if (!/\b(edit|change|modify|adjust|retouch|enhance|restore|remove|replace|swap|add|erase|recolor|recolour|colorize|colourize|stylize|restyle|transform|turn|make|convert|fix|clean up|improve|background|cinematic|cartoon|anime|sketch|painting)\b/i.test(text)) return null;
+  const prompt = textOf(latest.content);
+  const imageParts = latest.content.filter(item => item?.type === "image_url");
+  if (!imageParts.length || imageParts.some(item => !item.image_url?.url?.startsWith("data:image/"))) return null;
+  if (!globalThis.ULTRONAttachmentRules.imageIntent(prompt, true)) return null;
+  if (imageParts.length > 4) throw new Error("Too many reference images.");
+  const text = prompt.replace(/\s+/g, " ").trim();
   const images = [];
-  for (const item of imageParts.slice(0, 4)) {
+  for (const item of imageParts) {
     const match = item.image_url.url.match(/^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=]+)$/);
     if (!match) throw new Error("Image editing supports attached image files only. Reattach the image and try again.");
+    if (match[2].length > 2_666_668) throw new Error("Reference image too large.");
     const binary = atob(match[2]);
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     if (!bytes.byteLength || bytes.byteLength > 2_000_000) throw new Error("Each image must be under 2 MB after resizing. Reattach it and try again.");
     images.push({ mimeType: match[1], bytes });
   }

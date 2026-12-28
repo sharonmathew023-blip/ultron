@@ -19,6 +19,10 @@ The Worker applies the [permanent ULTRON voice](ultron_identity.md) by default f
 
 The browser sends abstract intelligence tiers. Provider model IDs, API keys, routing, retries, and fallback stay in the Worker.
 
+## Attachments
+
+Chat accepts up to 16 MB of attachments per message. Text and source files include the first 120,000 characters per file. ULTRON marks shortened files in the composer. Use Code to search larger projects. PDFs, source files and screenshots sent for debugging stay in the chat workflow. For image editing, attach one to four images and describe the edit.
+
 ## Architecture
 
 | File | Responsibility |
