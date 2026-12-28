@@ -36,6 +36,10 @@ jobs:
         run: node --test modes.test.mjs
       - name: Run browser timeout and retry tests
         run: node --test tests/client-timeout.test.mjs
+      - name: Check Code workspace and local agent
+        run: |
+          node --check code-workspace.js
+          node --test tests/code-agent.test.mjs
       - name: Run identity regression tests
         run: node --test identity.test.mjs
       - name: Run device registry tests
@@ -63,6 +67,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run local Code agent tests on Windows
+        run: node --test tests/code-agent.test.mjs
       - name: Run issue runner tests with Windows PowerShell 5.1
         shell: powershell
         run: |

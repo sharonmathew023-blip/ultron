@@ -311,8 +311,15 @@ export async function openWorkspace(folder, { testFile = "", signal } = {}) {
     const batch = undo ? checkpoint.map(reverse) : changes;
     const preview = undo ? await makeDiff(batch, signal) : diff;
     requireCode(await approve(decision, preview, signal), "Terminal approval declined or expired.");
-    const current = await gitIndex(root, signal);
+    // Recheck the snapshot after the human approval prompt. An editor can
+    // change an imported file or the selected test while the diff is open.
+    const current = undo ? await gitIndex(root, signal) : await indexProject(root, signal, created);
     requireCode(current.branch === branch, "Git branch changed. Review the project again.");
+    if (!undo) {
+      requireCode(current.files.size === base.size &&
+        [...base].every(([file, text]) => current.files.get(file) === text),
+        "The project changed on disk. Discard this draft and run the task again.");
+    }
     signal?.throwIfAborted();
     // Do not interrupt a confirmed multi-file commit midway.
     await writeSet(root, batch);
