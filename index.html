@@ -2521,7 +2521,8 @@ function imageBlobToDataUrl(blob) {
   });
 }
 
-async function resizeImageDataUrlForEdit(dataUrl, maxSide = 512) {
+// FLUX.2 Klein requires every reference image dimension to be strictly below 512px.
+async function resizeImageDataUrlForEdit(dataUrl, maxSide = 511) {
   const image = await new Promise((resolve, reject) => {
     const node = new Image(); node.onload = () => resolve(node); node.onerror = () => reject(new Error('Could not read the image for editing.')); node.src = dataUrl;
   });
@@ -3571,7 +3572,7 @@ document.getElementById('attachFilesBtn').addEventListener('click', () => docume
 document.getElementById('attachmentInput').addEventListener('change', async event => {
 const files = Array.from(event.target.files || []);
 for (const file of files) {
- if (file.size > 8 * 1024 * 1024 || selectedAttachments.reduce((total,item)=>total+(item.size||0),0)+file.size > 8 * 1024 * 1024) { alert('Attachments have an 8 MB total limit.'); continue; }
+ if (file.size > 16 * 1024 * 1024 || selectedAttachments.reduce((total,item)=>total+(item.size||0),0)+file.size > 16 * 1024 * 1024) { alert('Attachments have a 16 MB total limit.'); continue; }
  const ext = file.name.split('.').pop().toLowerCase();
  const textExts = ['md','txt','csv','json','js','ts','py','html','css','xml','yaml','yml','log','sh','sql'];
  const imageExts = ['png','jpg','jpeg','webp','gif'];
