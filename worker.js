@@ -19,6 +19,7 @@
 //   GET  /health            -> { ok, release, hasKey, hasGroqKey, cooldownStore, skillEngine }
 //   GET  /models            -> OpenAI-style model list
 //   POST /chat/completions  -> streams the reply (Google sign-in required)
+//   POST /code/step         -> owner only: suggest one local coding action
 //   POST /browse            -> owner only: reads a public HTTPS page
 //   *    /composio/*        -> owner only: connected-app setup
 //
@@ -26,6 +27,7 @@
 
 // Skill Engine 2.0 shares its parser, scanner, and tool catalog with the browser.
 import "./skill-rules.js";
+import { codeStepInput } from "./code-prompt.js";
 import { applyMode, forBackupProvider } from "./modes.js";
 import { applyUltronIdentity } from "./identity.js";
 import { isReviewedComposioReadTool } from "./tool-registry.js";
@@ -339,7 +341,7 @@ export default {
     }
 
     if (request.method === "GET" && (path === "" || path === "/health")) {
-      return reply({ ok: true, release: "2026.12.25.1", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
+      return reply({ ok: true, release: "2026.12.28.1", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
     }
 
     if (request.method === "GET" && path.endsWith("/models")) {
@@ -356,7 +358,8 @@ export default {
       return reply(data, 200, { "Cache-Control": "public, max-age=300" });
     }
 
-    if (request.method !== "POST" || !path.endsWith("/chat/completions")) {
+    const codeStep = path === "/code/step";
+    if (request.method !== "POST" || (!codeStep && !path.endsWith("/chat/completions"))) {
       return fail(404, "OpenClaude Gemini proxy is running. Use POST /chat/completions.");
     }
     // Public chat endpoint: require a verified Google Identity Services ID token.
@@ -371,6 +374,10 @@ export default {
       return fail(503, "Google sign-in verification is temporarily unavailable. Please try again.");
     }
     if (!googleIdentity) return fail(401, "Invalid or expired Google sign-in. Please sign in again.");
+
+    if (codeStep && !isUltronOwner(googleIdentity, env)) {
+      return fail(env.ULTRON_OWNER_EMAIL ? 403 : 503, "ULTRON Code requires the configured owner account.");
+    }
 
     // Per-Google-account and per-IP limits. Cloudflare's native counters are
     // approximate and regional; keep limits conservative to protect the Gemini quota.
@@ -388,9 +395,10 @@ export default {
       return fail(500, "Missing GEMINI_API_KEY Worker secret. Add it in Cloudflare Worker Settings > Variables and Secrets.");
     }
 
-    if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) return fail(413, "Request is too large.");
+    const bodyLimit = codeStep ? 220_000 : MAX_BODY_BYTES;
+    if (Number(request.headers.get("Content-Length") || 0) > bodyLimit) return fail(413, "Request is too large.");
     let raw;
-    try { raw = await readStreamTextLimited(request.body, MAX_BODY_BYTES); }
+    try { raw = await readStreamTextLimited(request.body, bodyLimit); }
     catch (error) {
       if (error && error.code === "PAYLOAD_TOO_LARGE") return fail(413, "Request is too large.");
       return fail(400, "Could not read the request body.");
@@ -398,6 +406,10 @@ export default {
     let input;
     try { input = JSON.parse(raw); } catch { return fail(400, "Request body must be valid JSON."); }
 
+    if (codeStep) {
+      input = codeStepInput(input);
+      if (!input) return fail(400, "Invalid coding step.");
+    }
     if (!input || !Array.isArray(input.messages) || input.messages.length === 0) {
       return fail(400, "A non-empty messages array is required.");
     }
@@ -412,7 +424,7 @@ export default {
 
     // Mode and identity prompts are server-owned and added after skill validation.
     const activeMode = applyMode(input);
-    applyUltronIdentity(input); // append last so the core identity has final system-prompt priority
+    if (!codeStep) applyUltronIdentity(input); // append last so the core identity has final system-prompt priority
 
     const requestedModel = input.model === undefined ? "auto" : String(input.model).trim();
     if (!PUBLIC_MODEL_TIERS.has(requestedModel)) return fail(400, "Invalid model tier. Use auto, fast, reasoning, or a ULTRON model alias.");
@@ -433,6 +445,7 @@ export default {
     if (!MODEL_RE.test(model)) return fail(400, "Invalid model name.");
 
     const geminiBody = buildGeminiBody(input);
+    if (codeStep) geminiBody.generationConfig.responseMimeType = "application/json";
     if (!geminiBody.contents.length) return fail(400, "No user or assistant messages were provided.");
 
     // Device tools run on the browser side. This branch must run before the image
@@ -466,7 +479,7 @@ export default {
 
     // Image edits use FLUX.2 Klein 4B when the latest user turn includes image
     // attachments and an editing instruction. Text-only image generation remains Schnell.
-    const imageEditRequest = detectImageEditRequest(input.messages);
+    const imageEditRequest = !codeStep && detectImageEditRequest(input.messages);
     if (imageEditRequest) {
       if (!env.AI || typeof env.AI.run !== "function") return fail(503, "Image editing is not configured. Check the Workers AI binding named AI.");
       try {
@@ -500,7 +513,7 @@ export default {
     }
 
     // Explicit text-only image requests use the existing FLUX.1 Schnell path.
-    const imageRequest = detectImageGenerationRequest(input.messages);
+    const imageRequest = !codeStep && detectImageGenerationRequest(input.messages);
     if (imageRequest) {
       if (!env.AI || typeof env.AI.run !== "function") return fail(503, "Image generation is not configured. Check the Workers AI binding named AI.");
       try {
@@ -2043,6 +2056,14 @@ function classifyRequest(messages) {
   return "general";
 }
 
+// Keep one leading system message for OpenAI-compatible backups in the same order as Gemini.
+function backupMessages(messages) {
+  const instructions = messages.filter(m => m.role === "system").map(m => m.content).join("\n\n");
+  const chat = messages.filter(m => m.role !== "system");
+  if (instructions) chat.unshift({ role: "system", content: instructions });
+  return chat;
+}
+
 async function callCloudflareFallback(input, env, timeoutMs = 18_000, options = {}) {
   if (!env.AI || typeof env.AI.run !== "function") return { message: "Cloudflare Workers AI binding is unavailable." };
   const messages = [];
@@ -2059,7 +2080,7 @@ async function callCloudflareFallback(input, env, timeoutMs = 18_000, options = 
   try {
     const model = String(env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
     const result = await Promise.race([
-      env.AI.run(model, { messages, max_tokens: Number.isInteger(input.max_tokens) ? input.max_tokens : 2048 }),
+      env.AI.run(model, { messages: backupMessages(messages), max_tokens: Number.isInteger(input.max_tokens) ? input.max_tokens : 2048 }),
       new Promise((_, reject) => {
         if (scoped.signal.aborted) {
           reject(new Error(scoped.aborted() ? "Request cancelled." : "Cloudflare AI timed out."));
@@ -2307,7 +2328,7 @@ async function callGroqFallback(input, env, timeoutMs = 30_000, options = {}) {
   // Normalize the old configured value too, so existing Worker secrets do not keep breaking fallback.
   const model = configuredModel === "llama-3.3-70b-versatile" ? "openai/gpt-oss-120b" : configuredModel;
   if (!GROQ_MODEL_RE.test(model) || model.includes("..")) return { message: "GROQ_MODEL is invalid." };
-  const body = { model, messages, stream: true };
+  const body = { model, messages: backupMessages(messages), stream: true };
   if (typeof input.temperature === "number") body.temperature = input.temperature;
   if (typeof input.top_p === "number") body.top_p = input.top_p;
   if (Number.isInteger(input.max_tokens) && input.max_tokens > 0) body.max_tokens = input.max_tokens;

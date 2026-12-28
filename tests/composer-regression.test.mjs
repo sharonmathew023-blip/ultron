@@ -26,11 +26,12 @@ test("desktop Enter sends, Shift+Enter inserts a newline, and mobile Enter stays
 });
 
 
-test("large-task failures use ULTRON's Malayalam line while actionable errors remain useful", () => {
+test("large-task failures offer recovery without forced catchphrases", () => {
   assert.ok(html.includes("const accountOrLimitFailure = /\\b401\\b|\\b403\\b|\\b429\\b"));
   assert.ok(html.includes("const actionableInputFailure = /\\b413\\b"));
   assert.ok(html.includes("const isSubstantialTask = prompt.length >= 350"));
-  assert.match(html, /else if \(isSubstantialTask\) \{[\s\S]{0,200}Ith ennekond koottiyal koodilla mone, nee ChatGPT aduth choyich nokk/);
+  assert.match(html, /else if \(isSubstantialTask\) \{[\s\S]{0,230}split it into smaller steps/);
+  assert.doesNotMatch(html, /Ith ennekond|Ninte uddesham/);
   assert.ok(html.includes("conversation too long"));
   assert.ok(html.includes("Send your message again to retry, or open Settings to check the Worker URL"));
   assert.match(html, /e\.timeout = true/);

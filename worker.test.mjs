@@ -2053,3 +2053,90 @@ test("public health identifies the UI release without exposing connector setting
   assert.equal(info.hasKey, true);
   for (const value of Object.values(env)) assert.ok(!JSON.stringify(info).includes(value));
 });
+
+test("the same permanent voice reaches Gemini, Groq and Workers AI for a regular account", async () => {
+  const { ULTRON_VOICE } = await import("./identity.js");
+  const prompts = [];
+  const { env, post } = await e2eSetup({
+    gemini: init => {
+      prompts.push(JSON.parse(init.body).systemInstruction.parts[0].text);
+      return httpError(429, "Busy")();
+    },
+    groq: init => {
+      const messages = JSON.parse(init.body).messages;
+      assert.equal(messages[0].role, "system");
+      assert.equal(messages.at(-1).role, "user");
+      prompts.push(messages[0].content);
+      return httpError(503, "Busy")();
+    },
+  });
+  const res = await post(env({
+    GROQ_API_KEY: "test-fallback",
+    AI: { run: async (_model, { messages }) => {
+      assert.equal(messages[0].role, "system");
+      assert.equal(messages.at(-1).role, "user");
+      prompts.push(messages[0].content);
+      return { response: "Hi!" };
+    } },
+  }), [{ role: "system", content: "Keep it short." }, { role: "user", content: "Hey" }]);
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /Hi!/);
+  assert.ok(prompts.length >= 3);
+  for (const prompt of prompts) {
+    assert.ok(prompt.includes("Keep it short."));
+    assert.equal(prompt.split(ULTRON_VOICE).length, 2);
+  }
+});
+
+test("Code uses signed owner identity, the shared quotas and a dedicated JSON prompt", async () => {
+  const sent = [];
+  const { token } = await authSetup({ onFetch: async (url, init) => {
+    assert.match(url, /generativelanguage\.googleapis\.com/);
+    sent.push(JSON.parse(init.body));
+    return ok('{"action":"finish","summary":"Inspected"}')();
+  } });
+  const limiter = { limit: async () => ({ success: true }) };
+  const env = { GOOGLE_CLIENT_ID: CLIENT_ID, GEMINI_API_KEY: FAKE_KEY, ULTRON_OWNER_EMAIL: "owner@example.com",
+    ULTRON_USER_LIMITER: limiter, ULTRON_IP_LIMITER: limiter, AI: { run() { throw new Error("Image mode must never run"); } } };
+  const body = { task: "Generate an image of a code editor", files: ["index.html"], history: [], changed: [], round: 1, testFile: "", readOnly: true };
+  const post = (input, vars = {}, auth = token) => W.default.fetch(new Request("https://worker.test/code/step", {
+    method: "POST", headers: { Authorization: "Bearer " + auth }, body: JSON.stringify(input),
+  }), { ...env, ...vars }, { waitUntil() {} });
+  assert.equal((await post(body, {}, "")).status, 401);
+  assert.equal((await post(body, { ULTRON_OWNER_EMAIL: "other@example.com" })).status, 403);
+  assert.equal((await post(body, { ULTRON_OWNER_EMAIL: "" })).status, 503);
+  assert.equal((await post(body, { ULTRON_USER_LIMITER: null })).status, 503);
+  assert.equal((await post(body, { ULTRON_IP_LIMITER: { limit: async () => ({ success: false }) } })).status, 429);
+  for (const extra of [{ messages: [] }, { round: 9 }, { deviceTools: true }, { skills: [] }, { enableTools: true }, { model: "custom" }]) {
+    assert.equal((await post({ ...body, ...extra })).status, 400);
+  }
+  assert.equal((await post({ ...body, task: "a".repeat(225000) })).status, 413);
+  assert.equal(sent.length, 0);
+  const res = await post(body);
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /Inspected/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].generationConfig.responseMimeType, "application/json");
+  assert.match(sent[0].systemInstruction.parts[0].text, /Read only/);
+  assert.equal(sent[0].tools, undefined);
+  assert.deepEqual(JSON.parse(sent[0].contents[0].parts[0].text), body);
+});
+
+test("Code requests retain text provider fallback without adding tools", async () => {
+  const { token } = await authSetup({ onFetch: async (url, init) => {
+    if (url.includes("generativelanguage")) return httpError(429, "Busy")();
+    assert.match(url, /api\.groq\.com/);
+    const request = JSON.parse(init.body);
+    assert.equal(request.tools, undefined);
+    assert.match(request.messages[0].content, /ULTRON Code/);
+    return groqOk();
+  } });
+  const limiter = { limit: async () => ({ success: true }) };
+  const res = await W.default.fetch(new Request("https://worker.test/code/step", {
+    method: "POST", headers: { Authorization: "Bearer " + token },
+    body: JSON.stringify({ task: "Review files", readOnly: false, files: ["test.js"], testFile: "", changed: [], round: 1, history: [] }),
+  }), { GOOGLE_CLIENT_ID: CLIENT_ID, GEMINI_API_KEY: FAKE_KEY, GROQ_API_KEY: "test-groq-fallback",
+    ULTRON_OWNER_EMAIL: "owner@example.com", ULTRON_USER_LIMITER: limiter, ULTRON_IP_LIMITER: limiter }, { waitUntil() {} });
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /from groq/);
+});
