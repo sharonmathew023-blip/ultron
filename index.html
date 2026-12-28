@@ -11,6 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./skill-engine.css?v=skill-engine-3">
 <link rel="stylesheet" href="./styles.css?v=2026.12.28.1">
+<link rel="stylesheet" href="./code-workspace.css?v=2026.12.28.1">
 <style>
 /* Google's light iframe includes transparent padding outside its button. */
 .google-signin-slot{width:min(100%,320px);color-scheme:only light;border-radius:24px;overflow:hidden}
@@ -77,6 +78,7 @@
 </div>
 </div>
 <div class="topbar-right">
+<button type="button" id="openCodeBtn" hidden aria-haspopup="dialog" aria-controls="codeDialog" title="ULTRON Code" aria-label="Open ULTRON Code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span>Code</span></button>
 <button class="icon-btn top-new-chat-btn" id="mobileNewChatBtn" title="New chat" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M10 14l1-4 7-7a2 2 0 0 1 3 3l-7 7Z"/></svg></button>
 <button class="top-profile-btn" id="topProfileBtn" title="Account and settings" aria-label="Account and settings">S</button>
 </div>
@@ -241,11 +243,76 @@
     </form>
   </div>
 </div>
+<dialog id="codeDialog" aria-labelledby="codeTitle">
+  <header class="uc-header">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg>
+    <h2 id="codeTitle">ULTRON Code</h2>
+    <div id="codeProject" hidden></div>
+    <button type="button" id="codeDisconnect" hidden>Disconnect</button>
+    <button type="button" id="codeClose" class="icon-btn" aria-label="Close Code"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+  </header>
+  <div class="uc-content">
+    <section id="codeSetup">
+      <div class="uc-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v11H3zM3 8V5h7l2 3m-2 3-3 3 3 3m4-6 3 3-3 3"/></svg></div>
+      <h3>Connect a local project</h3>
+      <p>On your computer, open a terminal in your updated ULTRON folder. Run this command to work on ULTRON itself.</p>
+      <div class="uc-command"><code id="codeCommand">node code-agent/cli.mjs .</code>
+        <button type="button" id="codeCopy" aria-label="Copy startup command" title="Copy startup command"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button>
+      </div>
+      <p class="uc-note">For another Git project, replace the dot with its folder path. You’ll need Node.js 22+ and Git. <a href="https://github.com/sharonmathew023-blip/ultron/tree/main/code-agent" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+      <div id="codePairing" hidden><p>Type these digits in the terminal on this computer.</p><strong id="codeDigits"></strong></div>
+      <button type="button" class="uc-primary" id="codeConnect">Connect to agent</button>
+      <p class="uc-note">Review every diff here and confirm writes in your terminal.</p>
+    </section>
+    <section id="codeDesk" hidden>
+      <div class="uc-left">
+        <div class="uc-meta" id="codeBranch"></div>
+        <label for="codeTask">What should we work on?</label>
+        <div class="uc-task">
+          <textarea id="codeTask" placeholder="Find the bug in the login form and draft a fix…" rows="4" maxlength="4000" spellcheck="false"></textarea>
+          <div class="uc-actions">
+            <label class="uc-toggle"><input type="checkbox" id="codeReadOnly"> Read only</label>
+            <button type="button" class="uc-primary" id="codeRun">Run task</button>
+          </div>
+        </div>
+        <p class="uc-note">Running a task sends the prompt, file names, relevant code and check results to ULTRON and its AI providers. Use projects you can share.</p>
+        <div class="uc-heading">Activity</div>
+        <ol id="codeLog"></ol>
+        <div id="codeSummary"></div>
+      </div>
+      <div class="uc-right">
+        <div class="uc-tabs">
+          <button type="button" id="codeFilesTab" aria-pressed="true">Files</button>
+          <button type="button" id="codeDiffTab" aria-pressed="false">Changes</button>
+          <button type="button" id="codeRefresh" title="Refresh local state" aria-label="Refresh local state"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 7M20 4v7h-7"/></svg></button>
+        </div>
+        <div id="codeFiles">
+          <input id="codeFilter" type="search" aria-label="Filter files" placeholder="Filter files">
+          <div id="codePaths"></div>
+        </div>
+        <div id="codeReview" hidden>
+          <div id="codeChecks"></div>
+          <pre id="codePatch" tabindex="0" aria-label="Proposed diff"></pre>
+        </div>
+        <div class="uc-actions uc-review-actions">
+          <button type="button" id="codeUndo" hidden>Undo last apply</button>
+          <button type="button" id="codeDiscard" hidden>Discard</button>
+          <button type="button" class="uc-primary" id="codeApply" hidden>Apply changes</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <footer class="uc-footer">
+    <span id="codeStatus" role="status">Waiting for the local agent</span>
+    <button type="button" id="codeStop" hidden>Stop</button>
+  </footer>
+</dialog>
 <script src="./memory.js?v=memory-1"></script>
 <script src="./skill-rules.js?v=skill-engine-2"></script>
 <script src="./builtin-skills.js?v=skill-engine-2"></script>
 <script src="./skill-engine.js?v=skill-engine-2"></script>
 <script src="./device-client.js?v=2026.12.28.1"></script>
+<script src="./code-workspace.js?v=2026.12.28.1"></script>
 <script>
 const GOOGLE_CLIENT_ID = '299929778437-b5t5kpo1b83nmlp44aj4oerhbkl876gj.apps.googleusercontent.com';
 let googleCredential = null;
@@ -253,6 +320,11 @@ const GOOGLE_SESSION_KEY = 'ultron_google_id_token_v1';
 let googleAccountEmail = '';
 let googleAccountName = '';
 let connectedAppsAvailable = false;
+const codeWorkspace = window.createCodeWorkspace?.({
+  credential: () => connectedAppsAvailable && getGoogleCredential(),
+  endpoint: () => new URL('/code/step', normalizeWorkerUrl(state.workerUrl)),
+  readReply: response => readWorkerReply(response),
+});
 let phoneWorkerReady = false;
 let currentComposerMode = 'chat';
 let webSearchEnabled = false;
@@ -296,6 +368,7 @@ function getGoogleCredential() {
   const payload = decodeGooglePayload(googleCredential);
   if (!payload || !payload.exp || payload.exp <= Math.floor(Date.now()/1000)) {
     if (typeof deviceAgentConnected !== 'undefined') disconnectDeviceAgent();
+    codeWorkspace?.reset();
     googleCredential = null;
     googleAccountEmail = '';
     googleAccountName = '';
@@ -381,6 +454,7 @@ async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
   const phoneSection = document.getElementById('phoneControlSection');
   const connectionsButton = document.getElementById('connectionsBtn');
   connectionsButton.hidden = true;
+  codeWorkspace?.reset();
   if (phoneSection) phoneSection.style.display = 'none';
   if (section) section.style.display = 'none';
   const credential = getGoogleCredential();
@@ -398,6 +472,7 @@ async function refreshConnectedAppAccess(expectedEpoch = accountSessionEpoch) {
   }
   if (expectedEpoch !== accountSessionEpoch) return;
   connectionsButton.hidden = !connectedAppsAvailable;
+  document.getElementById("openCodeBtn").hidden = !connectedAppsAvailable || !codeWorkspace;
   if (section) section.style.display = connectedAppsAvailable ? '' : 'none';
   if (phoneSection) phoneSection.style.display = connectedAppsAvailable ? '' : 'none';
   if (!connectedAppsAvailable) {
@@ -665,6 +740,7 @@ let archiveReadFailed = false;
 let userMemoryFacts = [];
 let memoryLoadedForAccount = '';
 function clearAccountTransientRuntime() {
+  if (typeof codeWorkspace !== 'undefined') codeWorkspace?.reset();
   accountSessionEpoch++;
   disconnectDeviceAgent();
   if (typeof connectorAttempt !== 'undefined') connectorAttempt++;
@@ -1175,7 +1251,7 @@ function initChatActionModal() {
     const masked = input.type === 'password';
     input.type = masked ? 'text' : 'password';
     togglePwdBtn.textContent = masked ? 'Hide' : 'Show';
-    togglePwdBtn.setAttribute('aria-label', masked ? 'Hide password' : 'Show password');
+    togglePwdBtn.setAttribute('aria-label', togglePwdBtn.textContent + ' password');
     input.focus();
   });
   input?.addEventListener('input', () => {
@@ -3471,6 +3547,7 @@ document.getElementById('settingsModal').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
 if (e.key === 'Escape') {
+  if (document.getElementById('codeDialog')?.open) return;
   const actionModal = document.getElementById('chatActionModal');
   if (actionModal && actionModal.classList.contains('open')) {
     closeChatActionModal();

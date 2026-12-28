@@ -3,7 +3,7 @@ import vm from "node:vm";
 import assert from "node:assert/strict";
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), "utf8");
-const frontendPaths = ["../index.html", "../skill-engine.js", "../skill-rules.js", "../builtin-skills.js"];
+const frontendPaths = ["../index.html", "../code-workspace.js", "../skill-engine.js", "../skill-rules.js", "../builtin-skills.js"];
 const frontend = frontendPaths.map(read).join("\n");
 const worker = read("../worker.js");
 const skillEngine = read("../skill-engine.js");
@@ -122,6 +122,15 @@ const ctx1 = makeReloadContext();
 ctx1.localStorage.setItem(ctx1.activeStorageKey, JSON.stringify({ workerUrl: customTrustedUrl }));
 const reloadedValid = makeReloadContext().readStoredState();
 assert.equal(reloadedValid.workerUrl, customTrustedUrl, "valid saved custom Worker URL must survive reload");
+
+for (const [systemPrompt, expected] of [
+  ["You are OpenClaude, a helpful, concise, open-source AI assistant.", ""],
+  ["You are ULTRON, a helpful, concise AI assistant.", ""],
+  ["Answer in Malayalam.", "Answer in Malayalam."],
+]) {
+  ctx1.localStorage.setItem(ctx1.activeStorageKey, JSON.stringify({ systemPrompt }));
+  assert.equal(makeReloadContext().readStoredState().systemPrompt, expected);
+}
 
 const ctx2 = makeReloadContext();
 ctx2.localStorage.setItem(ctx2.activeStorageKey, JSON.stringify({ workerUrl: "https://evil.example/chat/completions" }));
