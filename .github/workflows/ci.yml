@@ -35,7 +35,7 @@ jobs:
       - name: Run mode tests
         run: node --test modes.test.mjs
       - name: Run browser timeout and retry tests
-        run: node --test tests/client-timeout.test.mjs
+        run: node --test tests/client-timeout.test.mjs tests/chat-stream.test.mjs
       - name: Check Code workspace and local agent
         run: |
           node --check code-workspace.js

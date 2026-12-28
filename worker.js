@@ -28,6 +28,7 @@
 // Skill Engine 2.0 shares its parser, scanner, and tool catalog with the browser.
 import "./skill-rules.js";
 import "./attachment-rules.js";
+import { serveChat } from "./chat-stream.js";
 import { codeStepInput } from "./code-prompt.js";
 import { applyMode, forBackupProvider } from "./modes.js";
 import { applyUltronIdentity } from "./identity.js";
@@ -143,6 +144,7 @@ export const DEVICE_TOOL_DECLARATIONS = Object.freeze(DEVICE_ACTION_NAMES.map((n
 
 export default {
   async fetch(request, env, ctx) {
+    const chatStarted = Date.now();
     const url = new URL(request.url);
     const cors = corsFor(request, env);
     const reply = (data, status = 200, extra) => jsonResponse(data, status, cors.headers, extra);
@@ -342,7 +344,7 @@ export default {
     }
 
     if (request.method === "GET" && (path === "" || path === "/health")) {
-      return reply({ ok: true, release: "2026.12.28.2", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
+      return reply({ ok: true, release: "2026.12.28.3", hasKey: Boolean(env.GEMINI_API_KEY), hasGroqKey: Boolean(env.GROQ_API_KEY), cooldownStore: env.ULTRON_STATE ? "kv" : "memory", skillEngine: "2.0.0", message: "ULTRON is running. Use POST /chat/completions." });
     }
 
     if (request.method === "GET" && path.endsWith("/models")) {
@@ -363,7 +365,16 @@ export default {
     if (request.method !== "POST" || (!codeStep && !path.endsWith("/chat/completions"))) {
       return fail(404, "OpenClaude Gemini proxy is running. Use POST /chat/completions.");
     }
-    // Public chat endpoint: require a verified Google Identity Services ID token.
+    return serveChat({
+      started: chatStarted, budgetMs: CLIENT_DEADLINE_MS, parent: request.signal,
+      codeStep, fail, errorBody, log: logWorkerEvent,
+      run: (signal, trace) => handleChat({ request, env, ctx, cors, fail, codeStep, chatStarted, signal, trace }),
+    });
+  },
+};
+
+async function handleChat({ request, env, ctx, cors, fail, codeStep, chatStarted, signal, trace }) {
+    // Both chat and Code require a verified Google Identity Services ID token.
     // The token is checked server-side; frontend-only login is never trusted.
     const authHeader = request.headers.get("Authorization") || "";
     const googleToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
@@ -374,6 +385,7 @@ export default {
     } catch {
       return fail(503, "Google sign-in verification is temporarily unavailable. Please try again.");
     }
+    if (signal.aborted) return fail(499, "Request cancelled.");
     if (!googleIdentity) return fail(401, "Invalid or expired Google sign-in. Please sign in again.");
 
     if (codeStep && !isUltronOwner(googleIdentity, env)) {
@@ -386,9 +398,11 @@ export default {
       return fail(503, "Rate limiting is not configured on this Worker yet.");
     }
     const userLimit = await env.ULTRON_USER_LIMITER.limit({ key: String(googleIdentity.sub) });
+    if (signal.aborted) return fail(499, "Request cancelled.");
     if (!userLimit.success) return fail(429, "You've reached the ULTRON message limit. Wait a minute and try again.", { "Retry-After": "60" });
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const ipLimit = await env.ULTRON_IP_LIMITER.limit({ key: clientIp });
+    if (signal.aborted) return fail(499, "Request cancelled.");
     if (!ipLimit.success) return fail(429, "Too many messages from this network. Wait a minute and try again.", { "Retry-After": "60" });
 
     // Keep GEMINI_API_KEY server-side.
@@ -399,11 +413,12 @@ export default {
     const bodyLimit = codeStep ? 220_000 : MAX_BODY_BYTES;
     if (Number(request.headers.get("Content-Length") || 0) > bodyLimit) return fail(413, "Request is too large.");
     let raw;
-    try { raw = await readStreamTextLimited(request.body, bodyLimit); }
+    try { raw = await readStreamTextLimited(request.body, bodyLimit, signal); }
     catch (error) {
       if (error && error.code === "PAYLOAD_TOO_LARGE") return fail(413, "Request is too large.");
       return fail(400, "Could not read the request body.");
     }
+    if (signal.aborted) return fail(499, "Request cancelled.");
     let input;
     try { input = JSON.parse(raw); raw = null; } catch { return fail(400, "Request body must be valid JSON."); }
 
@@ -465,7 +480,8 @@ export default {
       const problem = deviceConfigurationError(env);
       if (problem) return fail(503, problem);
       try {
-        const deviceReply = await runDeviceToolAgent(input, model, env, ctx, googleIdentity.sub, request.signal);
+        trace.provider = "device";
+        const deviceReply = await runDeviceToolAgent(input, model, env, ctx, googleIdentity.sub, signal, chatStarted + TOTAL_BUDGET_MS);
         const headers = {
           ...cors.headers,
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -554,15 +570,16 @@ export default {
       if (!onlyDisconnectedGithubSkill) {
         const controller = new AbortController();
         const onReqAbort = () => controller.abort();
-        if (request.signal) {
-          if (request.signal.aborted) controller.abort();
-          else request.signal.addEventListener("abort", onReqAbort, { once: true });
+        if (signal) {
+          if (signal.aborted) controller.abort();
+          else signal.addEventListener("abort", onReqAbort, { once: true });
         }
         const cleanupReq = () => {
-          if (request.signal) request.signal.removeEventListener("abort", onReqAbort);
+          if (signal) signal.removeEventListener("abort", onReqAbort);
         };
+        trace.provider = "connected-apps";
         const agentPromise = runComposioToolAgent(input, model, env, skillAccess, ctx, {
-          deadlineAt: Date.now() + TOTAL_BUDGET_MS,
+          deadlineAt: chatStarted + TOTAL_BUDGET_MS,
           signal: controller.signal,
         });
         let handoffTimer;
@@ -590,12 +607,12 @@ export default {
     }
 
     const chain = buildModelChain(model, env);
-    const chatStarted = Date.now();
     logWorkerEvent("chat.started", { route, modelCount: chain.length });
     const result = await callGemini(chain, JSON.stringify(geminiBody), env.GEMINI_API_KEY, makeHealth(env, ctx), {
       deadlineAt: chatStarted + TOTAL_BUDGET_MS,
-      signal: request.signal,
+      signal,
     });
+    if (signal.aborted) return fail(499, "Request cancelled.");
     if (result.error) {
       if (Number(result.error.status) === 499) {
         return fail(499, result.error.message || "Request cancelled.");
@@ -611,9 +628,9 @@ export default {
         const groqRemaining = deadlineAt - Date.now();
         if (env.GROQ_API_KEY && groqRemaining >= MIN_ATTEMPT_MS) {
           const groqTimeoutMs = Math.min(22_000, groqRemaining);
-          const backup = await callGroqFallback(backupInput, env, groqTimeoutMs, { signal: request.signal });
+          const backup = await callGroqFallback(backupInput, env, groqTimeoutMs, { signal });
           if (backup.res) {
-            logWorkerEvent("chat.completed", { route, provider: "groq", model: backup.model, latencyMs: Date.now() - chatStarted, fallback: true });
+            Object.assign(trace, { provider: "groq", fallback: true });
             return new Response(toPublicOpenAIStream(backup.res.body), {
               headers: {
                 ...cors.headers,
@@ -630,13 +647,14 @@ export default {
           groqFailure = backup.message || "unknown error";
           console.warn("[ultron] Groq fallback failed: " + redact(groqFailure).slice(0, 180));
         }
+        if (signal.aborted) return fail(499, "Request cancelled.");
         const cfRemaining = deadlineAt - Date.now();
         const cloudflare = cfRemaining >= MIN_ATTEMPT_MS
-          ? await callCloudflareFallback(backupInput, env, Math.min(22_000, cfRemaining), { signal: request.signal })
+          ? await callCloudflareFallback(backupInput, env, Math.min(22_000, cfRemaining), { signal })
           : { message: "Request time budget exhausted before Cloudflare AI fallback." };
         if (cloudflare.status === 499) return fail(499, cloudflare.message || "Request cancelled.");
         if (cloudflare.text) {
-          logWorkerEvent("chat.completed", { route, provider: "cloudflare-ai", model: cloudflare.model, latencyMs: Date.now() - chatStarted, fallback: true });
+          Object.assign(trace, { provider: "cloudflare-ai", fallback: true });
           return new Response(toStaticOpenAIStream(cloudflare.text, cloudflare.model), {
             headers: {
               ...cors.headers,
@@ -661,7 +679,7 @@ export default {
       return fail(result.error.status, result.error.message, extra);
     }
 
-    logWorkerEvent("chat.completed", { route, provider: "gemini", model: result.model, latencyMs: Date.now() - chatStarted, fallback: result.model !== chain[0] });
+    Object.assign(trace, { provider: "gemini", fallback: result.model !== chain[0] });
     return new Response(toOpenAIStream(result.res.body, result.model), {
       headers: {
         ...cors.headers,
@@ -673,9 +691,7 @@ export default {
         "X-ULTRON-Route": route,
       },
     });
-  },
-};
-
+}
 
 /* ---------- skill manifest and prompt guard ---------- */
 // A skill manifest is metadata only: names plus approved tool ids. It can
@@ -1574,7 +1590,7 @@ function applyDeviceContext(body, context) {
 }
 
 // One Gemini call per request. It returns final text, or one device request for the browser.
-async function runDeviceToolAgent(input, requestedModel, env, ctx, identitySub, signal) {
+async function runDeviceToolAgent(input, requestedModel, env, ctx, identitySub, signal, deadlineAt) {
   if (typeof identitySub !== "string" || !identitySub) throw new DeviceRequestError(503, "The signed-in account is not available for device signing.");
   const round = readDeviceRound(input);
   const context = await readDeviceContext(input, round, { secret: env.ULTRON_DEVICE_SIGNING_SECRET, sub: identitySub });
@@ -1598,7 +1614,7 @@ async function runDeviceToolAgent(input, requestedModel, env, ctx, identitySub, 
 
   const chain = buildModelChain(requestedModel, env);
   const health = makeHealth(env, ctx);
-  const generated = await callGeminiJson(chain, body, env.GEMINI_API_KEY, health, { signal });
+  const generated = await callGeminiJson(chain, body, env.GEMINI_API_KEY, health, { signal, deadlineAt });
   if (generated.error) throw new DeviceRequestError(Number(generated.error.status) || 502, generated.error.message || "Gemini did not answer.");
   const candidate = generated.data && generated.data.candidates ? generated.data.candidates[0] : null;
   const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
@@ -1743,8 +1759,8 @@ async function callGeminiJson(chain, body, apiKey, health, options = {}) {
         if (response.status === MODEL_GONE_STATUS) { await health.mark(model, COOLDOWN_MS.gone, "not-found"); break; }
         if (!RETRY_STATUS.has(response.status)) return { error: last };
         const waitMs = backoffDelay(attempt, hint);
-        if (attempt < 2 && deadlineAt - Date.now() - waitMs >= MIN_ATTEMPT_MS) await sleep(waitMs);
-        else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); if (attempt >= 2) break; }
+        if (attempt < 2 && deadlineAt - Date.now() - waitMs >= MIN_ATTEMPT_MS) await sleep(waitMs, parentSignal);
+        else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); break; }
       } catch (error) {
         if (scoped.aborted() || (parentSignal && parentSignal.aborted)) {
           return { error: { status: 499, message: "Request cancelled." } };
@@ -1842,9 +1858,12 @@ function toStaticOpenAIStream(text, model) {
   return new ReadableStream({start(controller){controller.enqueue(encoder.encode(body));controller.close();}});
 }
 
-async function readStreamTextLimited(stream, maxBytes) {
+async function readStreamTextLimited(stream, maxBytes, signal) {
   if (!stream) return "";
   const reader = stream.getReader();
+  const cancel = () => reader.cancel().catch(() => {});
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
@@ -1863,6 +1882,7 @@ async function readStreamTextLimited(stream, maxBytes) {
     }
     return text + decoder.decode();
   } finally {
+    signal?.removeEventListener("abort", cancel);
     try { reader.releaseLock(); } catch {}
   }
 }
@@ -2287,8 +2307,8 @@ async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS, pa
       signal: scoped.signal,
     });
     if (!res.ok) {
+      const text = await readStreamTextLimited(res.body, 65536, scoped.signal).catch(() => "");
       scoped.cleanup();
-      const text = await res.text().catch(() => "");
       const retryAfterMs = retryHintMs(res.headers.get("Retry-After"), text);
       const regionalRoutingIssue = res.status === 400 && /location is not supported/i.test(text);
       return {
@@ -2301,7 +2321,7 @@ async function callModel(model, body, apiKey, timeoutMs = HEADERS_TIMEOUT_MS, pa
       };
     }
     const primed = await primeStream(res); // the first event must arrive before the timer fires
-    scoped.cleanup(); // from here the stream itself runs without a cutoff
+    scoped.cleanup(); // serveChat now owns streaming cancellation
     if (primed.failure) return primed.failure;
     return { res: { body: primed.body }, model };
   } catch (err) {
@@ -2405,8 +2425,8 @@ async function callGemini(chain, body, apiKey, health, options = {}) {
 
       // 500, 502, 503, 504: back off exponentially, then rest the model if it never recovers.
       const waitMs = backoffDelay(attempt, outcome.retryAfterMs);
-      if (attempt < attempts && (deadlineAt - Date.now() - waitMs) >= MIN_ATTEMPT_MS) await sleep(waitMs);
-      else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); if (attempt >= attempts) break; }
+      if (attempt < attempts && deadlineAt - Date.now() - waitMs >= MIN_ATTEMPT_MS) await sleep(waitMs, parentSignal);
+      else { await health.mark(model, COOLDOWN_MS.overloaded, "overloaded"); break; }
     }
   }
   return { error: busyError(last) };
@@ -2731,4 +2751,15 @@ function jsonResponse(data, status, corsHeaders, extra) {
   });
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function sleep(ms, signal) {
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}

@@ -2192,3 +2192,28 @@ test("mixed attachments reach the text model intact and invalid references fail 
   assert.equal((await post("Remove the background", "data:image/png;base64,A")).status, 400);
   assert.equal(t.seen.gemini, 1);
 });
+
+test("cancelling a live Gemini response after the first text stops the source", async () => {
+  let cancelled = false;
+  const t = await e2eSetup({
+    gemini: () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(sse("in progress"))); },
+      cancel() { cancelled = true; },
+    }), { headers: { "Content-Type": "text/event-stream" } }),
+    groq: () => { throw new Error("No fallback after partial text"); },
+  });
+  const reply = await t.post(t.env());
+  assert.equal(reply.status, 200);
+  const reader = reply.body.getReader();
+  let text = "";
+  while (!text.includes("in progress")) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false);
+    text += new TextDecoder().decode(value);
+  }
+  await reader.cancel();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(cancelled);
+  assert.equal(t.seen.gemini, 1);
+  assert.equal(t.seen.groq, 0);
+});
