@@ -23,6 +23,10 @@ The browser sends abstract intelligence tiers. Provider model IDs, API keys, rou
 
 Chat accepts up to 16 MB of attachments per message. Text and source files include the first 120,000 characters per file. ULTRON marks shortened files in the composer. Use Code to search larger projects. PDFs, source files and screenshots sent for debugging stay in the chat workflow. For image editing, attach one to four images and describe the edit.
 
+## Response timing
+
+Chat allows 55 seconds from request start for the first visible output. Sign-in, retries and provider fallback share that time. After text starts, each new piece of text renews the idle timer so long answers can finish. A Code step has a fixed 55-second limit because the agent needs a complete JSON action. Keep-alive comments during a quiet stream leave these limits unchanged. An interrupted stream reports an error and closes.
+
 ## Architecture
 
 | File | Responsibility |
@@ -61,7 +65,7 @@ node --test worker.test.mjs
 node --test tests/composer-regression.test.mjs
 node --test tests/chat-context-menu.test.mjs
 node --test modes.test.mjs
-node --test tests/client-timeout.test.mjs
+node --test tests/client-timeout.test.mjs tests/chat-stream.test.mjs
 node --test identity.test.mjs
 node --check code-workspace.js
 node --test tests/code-agent.test.mjs
