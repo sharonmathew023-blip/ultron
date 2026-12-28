@@ -6,6 +6,12 @@ A browser-based AI chat app with two modes: **Chat** and **Research**. It includ
 
 **Android home-screen widget:** [native companion setup and build](android-widget/README.md).
 
+## ULTRON Code
+
+The owner can [connect a local Git project](code-agent/README.md), search source files, ask questions, draft changes, inspect checks, apply edits and undo the last batch. From the updated ULTRON folder, run `node code-agent/cli.mjs .` with Node.js 22+ and Git. Open the live site on the same computer and choose **Code**. Pairing and writes require terminal approval.
+
+The Worker applies the [permanent ULTRON voice](ultron_identity.md) by default for all accounts. An optional setting adds extra banter. Neither style grants tool permissions.
+
 ## Modes
 
 - **Chat:** everyday questions, writing, coding, and creative work.
@@ -18,6 +24,9 @@ The browser sends abstract intelligence tiers. Provider model IDs, API keys, rou
 | File | Responsibility |
 | --- | --- |
 | `index.html`, `styles.css` | Responsive browser interface |
+| `code-workspace.js`, `code-workspace.css` | Code panel, pairing, task progress and review |
+| `code-prompt.js`, `identity.js` | Server-owned coding instructions and shared voice |
+| `code-agent/` | Local file index, drafts, checks and terminal approvals |
 | `modes.js` | Server-owned Chat and Research prompts |
 | `skill-rules.js`, `skill-engine.js`, `builtin-skills.js` | Skill parsing, validation, activation, and UI |
 | `worker.js` | Authentication, rate limits, AI routing, streaming, citations, fallback, memory/archive APIs, telemetry, owner-only integrations, device request signing |
@@ -29,7 +38,7 @@ The browser sends abstract intelligence tiers. Provider model IDs, API keys, rou
 
 ## Run locally
 
-Requirements: Node.js 22+ and Python 3.
+Use Node.js 22+, Git and Python 3.
 
 ```bash
 python -m http.server 8000
@@ -50,6 +59,8 @@ node --test tests/chat-context-menu.test.mjs
 node --test modes.test.mjs
 node --test tests/client-timeout.test.mjs
 node --test identity.test.mjs
+node --check code-workspace.js
+node --test tests/code-agent.test.mjs
 node --test tests/device-registry.test.mjs
 node --test tests/device-bridge.test.mjs
 node --test tests/device-agent.test.mjs
@@ -164,6 +175,8 @@ The Worker signs the complete pending action with `ULTRON_DEVICE_SIGNING_SECRET`
 Device mode also needs the `DEVICE_REPLAY_GUARD` Durable Object binding declared in `wrangler.toml`. Its storage transaction atomically rejects a repeated signed result across Worker isolates, and expired claims are removed during subsequent claims. Without the binding or if storage fails, device turns fail with `503`; normal chat still works. Each local ADB action also requires typing `yes` in the device-agent PowerShell console.
 
 ## Memory and privacy
+
+Code uses a separate in-memory session. Only use projects you can share with the AI providers. See [Code data and limits](code-agent/README.md#data-and-limits).
 
 - Signed-in conversation archives and explicit preference facts are scoped to the verified Google subject ID.
 - Use `/memory` to inspect saved preference facts and `/memory search <phrase>` to find relevant notes.
